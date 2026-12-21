@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the workflow's own Diff and Upgrade step commands, with the real captain-utils from the codespaces image,
 # against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade (Helm must record
-# failed, not pending-upgrade) and the re-run that repairs it. Only the connection differs: kind instead of
+# failed, not pending-upgrade) and the re-run that repairs it, and a release left stuck in pending-upgrade by a hard kill
+# (shown in the diff's state, blocks upgrades) and its documented fix. Only the connection differs: kind instead of
 # gluekube-ssh.
 # Needs docker, kind and yq v4 on PATH. Usage: CODESPACES_TAG=vX.Y.Z tests/e2e.sh
 set -euo pipefail
@@ -110,16 +111,23 @@ expect_out '^NAME[[:space:]]+READY[[:space:]]+STATUS' # the glueops-core pods
 ! grep -q 'could not list' "$work/out" || { cat "$work/out"; fail "state warned once the CRDs were in"; }
 log "ok   state shows the argocd release deployed, and lists apps and pods"
 
+# upgrade_until_pending <revision>: starts the Upgrade step for argocd in the background ($pid) and returns once Helm
+# has marked <revision> pending-upgrade, i.e. it is applying.
+upgrade_until_pending() {
+  local upgrade_step
+  upgrade_step=$(step Upgrade)
+  (cd "$work/captain" && COMPONENT=argocd exec bash --noprofile --norc -eo pipefail "$upgrade_step") >"$work/out" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 600); do
+    [ "$(release_status "$1" 2>/dev/null)" = pending-upgrade ] && return
+    kill -0 "$pid" 2>/dev/null || { cat "$work/out"; fail "the upgrade ended before Helm started applying revision $1"; }
+    sleep 0.2
+  done
+  fail "Helm never started revision $1"
+}
+
 log "upgrade argocd and cancel it mid-apply, as GitHub does (SIGINT to the step's process)"
-upgrade_step=$(step Upgrade)
-(cd "$work/captain" && COMPONENT=argocd exec bash --noprofile --norc -eo pipefail "$upgrade_step") >"$work/out" 2>&1 &
-pid=$!
-for _ in $(seq 1 600); do
-  [ "$(release_status 2 2>/dev/null)" = pending-upgrade ] && break
-  kill -0 "$pid" 2>/dev/null || { cat "$work/out"; fail "the upgrade ended before Helm started applying"; }
-  sleep 0.2
-done
-[ "$(release_status 2)" = pending-upgrade ] || fail "Helm never started revision 2"
+upgrade_until_pending 2
 kill -INT "$pid"
 rc=0
 wait "$pid" || rc=$?
@@ -133,5 +141,31 @@ log "ok   cancel: exit 130 and revision 2 is failed, not pending-upgrade"
 log "re-run the upgrade: it repairs the release (revision 3)"
 run_step Upgrade argocd 0
 [ "$(release_status 3)" = deployed ] || fail "revision 3 is $(release_status 3)"
+
+log "upgrade argocd and kill it outright mid-apply, as a lost runner would: Helm stays pending-upgrade"
+upgrade_until_pending 4
+c=$(docker ps -q --filter "ancestor=$IMAGE" --filter network=kind)
+[ "$(wc -w <<<"$c")" = 1 ] || fail "want exactly one upgrade container to kill, found: ${c:-none}"
+docker kill "$c" >/dev/null
+rc=0
+wait "$pid" || rc=$?
+pid=""
+[ "$rc" != 0 ] || fail "the killed upgrade exited 0"
+[ "$(release_status 4)" = pending-upgrade ] || fail "after the kill revision 4 is $(release_status 4), want pending-upgrade"
+log "ok   killed: revision 4 is stuck in pending-upgrade"
+
+log "the diff's state shows the stuck release, and the diff itself still runs"
+run_step Diff argocd 0
+expect_out '^argocd[[:space:]]+glueops-core[[:space:]]+4[[:space:]].*pending-upgrade'
+
+log "an upgrade fails on the lock until it is cleared"
+run_step Upgrade argocd 1
+expect_out 'another operation \(install/upgrade/rollback\) is in progress'
+
+log "the documented fix: delete the pending revision's record, then upgrade again"
+k delete secret -n glueops-core sh.helm.release.v1.argocd.v4 >/dev/null
+run_step Upgrade argocd 0
+[ "$(release_status 4)" = deployed ] || fail "after the fix revision 4 is $(release_status 4), want deployed"
+log "ok   stuck release: shown by the diff, blocks upgrades, fixed by deleting its record"
 
 log "all passed"
