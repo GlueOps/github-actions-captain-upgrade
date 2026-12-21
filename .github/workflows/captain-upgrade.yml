@@ -52,6 +52,14 @@ env:
       esac
     }
 
+    show_state() { # what the diff can't show: release status, app sync and health, core pods; never fails the run
+      echo "::group::state"
+      helm list -A || echo "::warning::helm list failed"
+      kubectl get applications.argoproj.io -A || echo "::warning::could not list the Argo CD applications"
+      kubectl get pods -n glueops-core || echo "::warning::could not list the glueops-core pods"
+      echo "::endgroup::"
+    }
+
     show_diff() { # every component, even after one fails; fails at the end if any did
       local c rc failed="" comps=$COMPONENT
       [ "$comps" != all ] || comps="crds argocd platform"
@@ -105,7 +113,7 @@ jobs:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
         run: | # single quotes: LIB expands inside the container
           # shellcheck disable=SC2016
-          $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_diff' 2>&1 | tee "$RUNNER_TEMP/captain-diff.txt"
+          $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_state; show_diff' 2>&1 | tee "$RUNNER_TEMP/captain-diff.txt"
 
       # An artifact, not the issue: the diff can hold credentials, and issues are emailed.
       - name: Upload the diff

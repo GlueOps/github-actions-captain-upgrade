@@ -86,6 +86,8 @@ expect_out() { grep -qE -- "$1" "$work/out" || { cat "$work/out"; fail "output h
 
 log "diff all on an empty cluster: CRD drift is a result, Argo CD diffs as an install, platform fails (its AppProject CRD is not there yet)"
 run_step Diff all 1
+expect_out '::group::state'
+expect_out 'could not list the Argo CD applications' # no Application CRD yet; a warning, not a failure
 expect_out '::group::crds'
 expect_out '::group::argocd'
 expect_out '^Failed: platform$'
@@ -102,6 +104,11 @@ expect_out 'in sync with platform-crds v0.1.8'
 log "upgrade argocd: install (revision 1)"
 run_step Upgrade argocd 0
 [ "$(release_status 1)" = deployed ] || fail "revision 1 is $(release_status 1)"
+run_step Diff argocd 0
+expect_out '^argocd[[:space:]]+glueops-core[[:space:]]+1[[:space:]].*deployed'
+expect_out '^NAME[[:space:]]+READY[[:space:]]+STATUS' # the glueops-core pods
+! grep -q 'could not list' "$work/out" || { cat "$work/out"; fail "state warned once the CRDs were in"; }
+log "ok   state shows the argocd release deployed, and lists apps and pods"
 
 log "upgrade argocd and cancel it mid-apply, as GitHub does (SIGINT to the step's process)"
 upgrade_step=$(step Upgrade)

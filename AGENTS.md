@@ -41,6 +41,8 @@ All in Docker or CI; see README "Development". Run actionlint, shellcheck, `test
   approval issue only links to the artifact and the run (issues are emailed).
 - No validation of its own: the CLIs report a missing key, endpoint or an unknown component. Nothing blocks an
   upgrade: not CRD drift, a missing release, re-runs or the branch. No rollout wait: green means Helm applied it.
+- `show_state` (before every diff, not after an upgrade) only shows releases, apps and core pods: it warns and
+  never fails the run.
 - `show_diff` checks every chosen component even after one fails, then fails. `crds check` exit 1 is drift, not a
   failure.
 - Pins are matched with `==`: YAML itself drops the trailing space multy writes after one pin name (unquoted scalar);

@@ -23,7 +23,7 @@ versions:
 EOF
 
 # Stand-ins: log every call; exit codes come from STUB_<sub>_<cmd> (e.g. STUB_crds_check=1).
-for b in gluekube-ssh captain-utils; do
+for b in gluekube-ssh captain-utils helm kubectl; do
   cat >"$work/bin/$b" <<'EOF'
 #!/usr/bin/env bash
 name=$(basename "$0")
@@ -73,6 +73,15 @@ expect "it says so" '::error::cluster-type aws-eks is not supported yet' "$work/
 refute "and connects nothing" 'gluekube-ssh'
 run "an unknown cluster type fails" 1 CLUSTER_TYPE=kubeadm -- 'connect'
 expect "it lists the options" "Unknown cluster-type 'kubeadm': use gluekube or aws-eks" "$work/out"
+
+run "state lists releases, apps and core pods" 0 -- 'show_state'
+expect "helm list -A" '^helm list -A '
+expect "the Argo CD applications" '^kubectl get applications.argoproj.io -A '
+expect "the glueops-core pods" '^kubectl get pods -n glueops-core '
+run "state never fails the run" 0 STUB_list__A=1 STUB_get_applications_argoproj_io=1 STUB_get_pods=1 -- 'show_state'
+expect "it warns instead" '::warning::could not list the Argo CD applications' "$work/out"
+check_diff_step() { yq '.jobs.captain-upgrade.steps[] | select(.name == "Diff") | .run' "$root/.github/workflows/captain-upgrade.yml" | grep -q 'connect; show_state; show_diff'; }
+if check_diff_step; then echo "ok   the Diff step shows the state before the diff"; else echo "FAIL the Diff step does not run show_state before show_diff"; fails=$((fails + 1)); fi
 
 run "diff all in sync" 0 -- 'show_diff'
 expect "crds checked" '^captain-utils crds check --version v0.1.8'
