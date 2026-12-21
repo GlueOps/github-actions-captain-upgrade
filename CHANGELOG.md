@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.1.0...v1.1.1) (2026-12-21)
+
+
+### Documentation
+
+* record that renovate prs run no ci by choice ([#15](https://github.com/GlueOps/github-actions-captain-upgrade/issues/15)) ([fb9c73d](https://github.com/GlueOps/github-actions-captain-upgrade/commit/fb9c73de05ebee58e6a8a3b335a0338af8cc64c3))
+
 ## [1.1.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.0.0...v1.1.0) (2026-12-21)
 
 
