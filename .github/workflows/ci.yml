@@ -20,6 +20,9 @@ jobs:
       - name: actionlint (includes shellcheck on run blocks)
         run: docker run --rm -v "$PWD:/w" -w /w rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 # 1.7.7
 
+      - name: zizmor (GitHub Actions security)
+        run: docker run --rm -v "$PWD:/w" -w /w ghcr.io/zizmorcore/zizmor@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 --offline --no-progress . # 1.33.1
+
       - name: shellcheck (tests and the workflow's LIB)
         run: |
           yq '.env.LIB' .github/workflows/captain-upgrade.yml > "$RUNNER_TEMP/lib.sh"

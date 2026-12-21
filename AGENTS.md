@@ -13,7 +13,7 @@ the captain pins. multy writes the caller into each captain repo. README.md has 
   rails (approval, key scope).
 - `tests/e2e.sh`: the workflow's step commands with the real `captain-utils` against kind, including a cancel
   and a release stuck in `pending-upgrade` by a hard kill.
-- `.github/workflows/ci.yml`: actionlint, shellcheck (tests and the extracted `LIB`), `tests/lib.sh`, and `tests/e2e.sh`
+- `.github/workflows/ci.yml`: actionlint, zizmor (offline, default level), shellcheck (tests and the extracted `LIB`), `tests/lib.sh`, and `tests/e2e.sh`
   with the latest codespaces release. `release-please.yml`: releases.
 
 ## Build and test
