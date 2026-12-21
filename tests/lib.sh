@@ -8,11 +8,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 yq '.env.LIB' "$root/.github/workflows/captain-upgrade.yml" >"$work/lib.sh"
 
-# A captain repo with the pins as multy writes them (one name has a trailing space).
+# A captain repo with the pins as multy writes them, trailing space included.
 mkdir -p "$work/captain/VERSIONS" "$work/bin"
 cat >"$work/captain/VERSIONS/glueops.yaml" <<'EOF'
 versions:
-  - name: glueops_platform_helm_chart_version
+  - name: glueops_platform_helm_chart_version 
     version: v0.86.0
   - name: argocd_helm_chart_version
     version: 10.2.2
@@ -58,7 +58,7 @@ refute() {
   if grep -qE -- "$2" "${3:-$work/calls}"; then echo "FAIL $1: a line matches '$2'"; cat "${3:-$work/calls}"; fails=$((fails + 1)); else echo "ok   $1"; fi
 }
 
-run "pins are read, including a name with a trailing space" 0 -- 'pin crds; pin argocd; pin platform'
+run "pins are read" 0 -- 'pin crds; pin argocd; pin platform'
 expect "pin values" '^v0.1.8$' "$work/out"
 expect "pin values" '^10.2.2$' "$work/out"
 expect "pin values" '^v0.86.0$' "$work/out"
@@ -86,10 +86,13 @@ run "a failed CRD check fails the diff" 1 STUB_crds_check=2 -- 'show_diff'
 run "diff one component" 0 COMPONENT=platform -- 'show_diff'
 refute "only that component" 'crds check|argocd diff'
 
-run "upgrade crds" 0 COMPONENT=crds -- 'upgrade'
+run "upgrade crds" 0 COMPONENT=crds -- 'upgrade; echo after-upgrade'
 expect "crds apply with the pin" '^captain-utils crds apply --version v0.1.8 --yes'
+refute "crds apply is exec'd: no chart upgrade after it" 'crds upgrade'
+refute "crds apply is exec'd: nothing runs after it" 'after-upgrade' "$work/out"
 
-run "upgrade argocd" 0 COMPONENT=argocd -- 'upgrade'
+run "upgrade argocd" 0 COMPONENT=argocd -- 'upgrade; echo after-upgrade'
+refute "argocd upgrade is exec'd: nothing runs after it" 'after-upgrade' "$work/out"
 expect "argocd upgrade with the pin" '^captain-utils argocd upgrade --version 10.2.2 --yes'
 
 run "upgrade passes the CLI's exit code on" 1 COMPONENT=platform STUB_platform_upgrade=1 -- 'upgrade'

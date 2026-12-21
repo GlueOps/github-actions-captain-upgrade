@@ -5,9 +5,7 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {} # release-please uses the App token, not GITHUB_TOKEN
 
 jobs:
   release-please:

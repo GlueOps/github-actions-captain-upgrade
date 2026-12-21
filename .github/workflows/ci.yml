@@ -20,8 +20,10 @@ jobs:
       - name: actionlint (includes shellcheck on run blocks)
         run: docker run --rm -v "$PWD:/w" -w /w rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 # 1.7.7
 
-      - name: shellcheck
-        run: docker run --rm -v "$PWD:/w" -w /w koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d tests/lib.sh # v0.11.0
+      - name: shellcheck (tests and the workflow's LIB)
+        run: |
+          yq '.env.LIB' .github/workflows/captain-upgrade.yml > "$RUNNER_TEMP/lib.sh"
+          docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP:/t" -w /w koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d -s bash tests/lib.sh /t/lib.sh # v0.11.0
 
       - name: LIB with stand-in binaries
         run: tests/lib.sh

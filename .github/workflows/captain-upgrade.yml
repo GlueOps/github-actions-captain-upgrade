@@ -27,7 +27,6 @@ on:
         required: false
 
 env:
-  MODE: ${{ inputs.mode }}
   COMPONENT: ${{ inputs.component }}
   CONNECTION: ${{ inputs.connection }}
   CLUSTER: ${{ github.event.repository.name }}
@@ -37,7 +36,7 @@ env:
   LIB: |
     set -euo pipefail
     declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
-    pin() { yq ".versions[] | select(.name | test(\"^${PIN[$1]} *\$\")) | .version" VERSIONS/glueops.yaml; }
+    pin() { yq ".versions[] | select(.name == \"${PIN[$1]}\") | .version" VERSIONS/glueops.yaml; }
 
     connect_gluekube() {
       export KUBECONFIG=/tmp/kubeconfig
@@ -65,7 +64,9 @@ env:
       [ -z "$failed" ] || { echo "Failed:$failed"; return 1; }
     }
 
-    upgrade() { # exec: a cancel must reach captain-utils itself, or Helm stays locked in pending-upgrade
+    # Both execs (here and in the Upgrade step) matter: a cancel must reach captain-utils itself, or Helm stays
+    # locked in pending-upgrade.
+    upgrade() {
       if [ "$COMPONENT" = crds ]; then exec captain-utils crds apply --version "$(pin crds)" --yes; fi
       exec captain-utils "$COMPONENT" upgrade --version "$(pin "$COMPONENT")" --yes
     }
@@ -87,12 +88,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Pick the codespaces image the captain pins
+        run: echo "IMAGE=ghcr.io/glueops/codespaces:$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)" >> "$GITHUB_ENV"
+
       - name: Diff
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
-        run: |
-          tag=$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)
-          $RUN "ghcr.io/glueops/codespaces:$tag" -c 'eval "$LIB"; connect; show_diff'
+        run: $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_diff'
 
       ## DO NOT REMOVE THIS STEP: every upgrade must be approved.
       - name: Approve
@@ -108,13 +110,9 @@ jobs:
           issue-body: >-
             Upgrade ${{ inputs.component }} on ${{ github.event.repository.name }} to the version pinned at ${{ github.sha }}.
             Read the diff in the Diff step first: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          exclude-workflow-initiator-as-approver: false
 
       - name: Upgrade
         if: inputs.mode == 'upgrade' && steps.approve.outcome == 'success'
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
-        # Both execs matter (this one and the one in upgrade()): a cancel must reach captain-utils.
-        run: |
-          tag=$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)
-          exec $RUN "ghcr.io/glueops/codespaces:$tag" -c 'eval "$LIB"; connect; upgrade'
+        run: exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'

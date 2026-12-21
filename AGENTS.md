@@ -9,7 +9,7 @@ the captain pins. multy writes the caller into each captain repo. README.md has 
 - `.github/workflows/captain-upgrade.yml`: the reusable workflow. The shell lives in its `env.LIB` block and runs
   inside the codespaces container.
 - `tests/lib.sh`: runs `LIB` (read from the workflow file) against stand-in binaries.
-- `.github/workflows/ci.yml`: actionlint, shellcheck, `tests/lib.sh`. `release-please.yml`: releases.
+- `.github/workflows/ci.yml`: actionlint, shellcheck (tests and the extracted `LIB`), `tests/lib.sh`. `release-please.yml`: releases.
 
 ## Build and test
 
@@ -38,8 +38,8 @@ All in Docker or CI; see README "Development". Run actionlint, shellcheck and `t
   upgrade: not CRD drift, a missing release, re-runs or the branch. No rollout wait: green means Helm applied it.
 - `show_diff` checks every chosen component even after one fails, then fails. `crds check` exit 1 is drift, not a
   failure.
-- The pins are matched with `test("^name *$")` because a pin name in `VERSIONS/glueops.yaml` can carry a trailing
-  space.
+- Pins are matched with `==`: YAML itself drops the trailing space multy writes after one pin name (unquoted scalar);
+  `tests/lib.sh` keeps that space in its fixture.
 - Keys, secrets and the endpoint variable are managed by hand in the captain orgs, not by this repo or multy.
 - `connection` selects `connect_<name>` in `LIB`; only `gluekube` exists. EKS (`aws eks update-kubeconfig`) comes
   later as `connect_eks` with its own inputs.

@@ -75,6 +75,10 @@ that name without the first label (`example.com`).
 - **Nothing is rolled back.** If an upgrade fails or is cancelled, Helm records the release as `failed`; fix
   the cause and run the upgrade again. See "When a step fails or is interrupted" in the captain-utils
   README for `pending-upgrade` and partial CRD applies.
+- **One upgrade at a time.** Upgrades queue behind each other, and GitHub keeps only one waiting run: starting
+  a third replaces the queued one. Diffs don't wait for upgrades.
+- **Org settings:** captain repos need Issues enabled, and an org that allows only selected actions must allow
+  this workflow, `GlueOps/github-actions-opentofu-continuous-delivery` and `actions/checkout`.
 - **Cancelling is safe** while `captain-utils` runs: the signal reaches it, and it records the failure before
   it exits. Don't replace the `exec` calls in the workflow: without them the signal stops at a shell and Helm
   stays locked in `pending-upgrade`.
