@@ -1,0 +1,151 @@
+# Reusable workflow: diff or upgrade a captain's CRDs, Argo CD or platform chart to the versions pinned in
+# VERSIONS/glueops.yaml. Called from each captain repo (see README.md); every upgrade waits for an approval.
+name: Captain upgrade
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: diff (every chosen component, changes nothing) or upgrade (one component, after an approval)
+        type: string
+        default: diff
+      component:
+        description: all, crds, argocd or platform (upgrade needs one component)
+        type: string
+        default: all
+      cluster-type:
+        description: gluekube (reached through AutoGlue and the bastion) or aws-eks (not supported yet)
+        type: string
+        required: true
+      autoglue-endpoint:
+        description: "gluekube: the AutoGlue API URL, https://<host>/api/v1"
+        type: string
+        default: ""
+    secrets:
+      autoglue-api-key:
+        description: "gluekube: an AutoGlue API key that can see the cluster's organization"
+        required: false
+
+env:
+  COMPONENT: ${{ inputs.component }}
+  CLUSTER_TYPE: ${{ inputs.cluster-type }}
+  CLUSTER: ${{ github.event.repository.name }}
+  AUTOGLUE_ENDPOINT: ${{ inputs.autoglue-endpoint }}
+  # Runs inside the codespaces container, from the captain repo root: eval "$LIB"; connect; show_diff|upgrade
+  # tests/lib.sh runs it with stand-in binaries.
+  LIB: |
+    set -euo pipefail
+    declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
+    pin() { yq ".versions[] | select(.name == \"${PIN[$1]}\") | .version" VERSIONS/glueops.yaml; }
+
+    connect_gluekube() {
+      export KUBECONFIG=/tmp/kubeconfig
+      printf %s "$AUTOGLUE_API_KEY" | gluekube-ssh profile add ci --endpoint "$AUTOGLUE_ENDPOINT" --api-key-stdin
+      unset AUTOGLUE_API_KEY
+      gluekube-ssh kubectl "$CLUSTER" --profile ci --org "${CLUSTER#*.}" --kubeconfig "$KUBECONFIG" --detach
+    }
+    connect() {
+      case $CLUSTER_TYPE in
+        gluekube) connect_gluekube ;;
+        aws-eks) echo "::error::cluster-type aws-eks is not supported yet"; return 1 ;;
+        *) echo "::error::Unknown cluster-type '$CLUSTER_TYPE': use gluekube or aws-eks"; return 1 ;;
+      esac
+    }
+
+    show_state() { # what the diff can't show: release status, app sync and health, core pods; never fails the run
+      echo "::group::state"
+      helm list -A --all || echo "::warning::helm list failed" # --all: pending-* releases too
+      kubectl get applications.argoproj.io -A || echo "::warning::could not list the Argo CD applications"
+      kubectl get pods -n glueops-core || echo "::warning::could not list the glueops-core pods"
+      echo "::endgroup::"
+    }
+
+    show_diff() { # every component, even after one fails; fails at the end if any did
+      local c rc failed="" comps=$COMPONENT
+      [ "$comps" != all ] || comps="crds argocd platform"
+      for c in $comps; do
+        echo "::group::$c"
+        rc=0
+        if [ "$c" = crds ]; then
+          captain-utils crds check --version "$(pin crds)" || rc=$?
+          [ "$rc" != 1 ] || rc=0 # 1 = drift, which is a result, not a failure
+        else
+          captain-utils "$c" diff --version "$(pin "$c")" || rc=$?
+        fi
+        echo "::endgroup::"
+        [ "$rc" = 0 ] || { echo "::error::The $c diff failed (exit $rc)"; failed="$failed $c"; }
+      done
+      [ -z "$failed" ] || { echo "Failed:$failed"; return 1; }
+    }
+
+    # Both execs (here and in the Upgrade step) matter: a cancel must reach captain-utils itself, or Helm stays
+    # locked in pending-upgrade.
+    upgrade() {
+      if [ "$COMPONENT" = crds ]; then exec captain-utils crds apply --version "$(pin crds)" --yes; fi
+      exec captain-utils "$COMPONENT" upgrade --version "$(pin "$COMPONENT")" --yes
+    }
+  RUN: >-
+    docker run --rm --init --entrypoint bash -e HOME=/home/vscode
+    -e LIB -e COMPONENT -e CLUSTER_TYPE -e CLUSTER -e AUTOGLUE_ENDPOINT -e AUTOGLUE_API_KEY
+    -v ${{ github.workspace }}:/repo -w /repo
+
+jobs:
+  captain-upgrade:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write # the approval issue
+    concurrency:
+      group: captain-upgrade-${{ inputs.mode }}
+    defaults:
+      run:
+        shell: bash # pipefail: without it the Diff step's tee hides a failed diff and Approve still runs
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        with:
+          persist-credentials: false
+
+      - name: Pick the codespaces image the captain pins
+        run: echo "IMAGE=ghcr.io/glueops/codespaces:$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)" >> "$GITHUB_ENV"
+
+      - name: Diff
+        env:
+          AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+        run: | # single quotes: LIB expands inside the container
+          # shellcheck disable=SC2016
+          $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_state; show_diff' 2>&1 | tee "$RUNNER_TEMP/captain-diff.txt"
+
+      # An artifact, not the issue: the diff can hold credentials, and issues are emailed.
+      - name: Upload the diff
+        id: diff
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/captain-diff.txt
+          archive: false
+          if-no-files-found: ignore
+
+      ## DO NOT REMOVE THIS STEP: every upgrade must be approved.
+      - name: Approve
+        id: approve
+        if: inputs.mode == 'upgrade'
+        timeout-minutes: 20 # a backstop, longer than the action's own 15 minutes (as its README asks)
+        uses: docker://ghcr.repo.gpkg.io/glueops/manual-approval:v2.1.2@sha256:122d8d4d85f1081a7b9cc57d4d030b082c325a98f19b74aeca7c6556ac5bc289
+        with:
+          secret: ${{ github.token }}
+          approvers: ${{ github.triggering_actor }}
+          minimum-approvals: 1
+          issue-title: "Approve upgrade: ${{ github.event.repository.name }} (${{ inputs.component }})"
+          issue-body: >-
+            Upgrade ${{ inputs.component }} on ${{ github.event.repository.name }} to the version pinned at ${{ github.sha }}.
+            Read the diff first: ${{ steps.diff.outputs.artifact-url }}
+            (run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+          timeout-minutes: 15
+
+      - name: Upgrade
+        if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved'
+        env:
+          AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+        run: |
+          # shellcheck disable=SC2016
+          exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'

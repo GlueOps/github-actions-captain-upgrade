@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        with:
+          persist-credentials: false
+
+      - name: actionlint (includes shellcheck on run blocks)
+        run: docker run --rm -v "$PWD:/w" -w /w rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
+
+      - name: zizmor (GitHub Actions security)
+        run: docker run --rm -v "$PWD:/w" -w /w ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 --offline --no-progress .
+
+      - name: shellcheck (tests and the workflow's LIB)
+        run: |
+          yq '.env.LIB' .github/workflows/captain-upgrade.yml > "$RUNNER_TEMP/lib.sh"
+          docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP:/t" -w /w koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d -s bash tests/lib.sh tests/e2e.sh /t/lib.sh
+
+      - name: actionlint the caller example against this workflow
+        run: |
+          d=$(mktemp -d "$RUNNER_TEMP/caller.XXXXXX") && chmod 755 "$d"
+          mkdir -p "$d/.github/workflows" "$d/.git" # actionlint finds the project by its .git
+          cp .github/workflows/captain-upgrade.yml "$d/.github/workflows/"
+          sed 's#uses: GlueOps/github-actions-captain-upgrade/.github/workflows/captain-upgrade.yml@.*#uses: ./.github/workflows/captain-upgrade.yml#' \
+            examples/captain-upgrade.yml >"$d/.github/workflows/caller.yml"
+          grep -q 'uses: ./.github/workflows/captain-upgrade.yml$' "$d/.github/workflows/caller.yml"
+          docker run --rm -v "$d:/w" -w /w rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
+
+      - name: LIB with stand-in binaries
+        run: tests/lib.sh
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        with:
+          persist-credentials: false
+
+      - name: Latest codespaces release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "CODESPACES_TAG=$(gh api repos/GlueOps/codespaces/releases/latest -q .tag_name)" >> "$GITHUB_ENV"
+
+      - name: Workflow steps against kind (real captain-utils, cancel mid-upgrade)
+        run: kind version && tests/e2e.sh
