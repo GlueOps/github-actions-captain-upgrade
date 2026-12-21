@@ -117,6 +117,10 @@ check "the key reaches only the Diff and Upgrade steps" \
 check "the key appears nowhere outside those steps" \
   "(del(.jobs.captain-upgrade.steps) | tostring | test(\"secrets\\\\.autoglue-api-key\") | not)"
 check "Upgrade execs docker" "$steps | select(.name == \"Upgrade\") | .run | contains(\"exec \$RUN \")"
+job_perms=$(yq -o json -I0 '.jobs.captain-upgrade.permissions' "$wf")
+example_perms=$(yq -o json -I0 '.permissions' "$root/examples/captain-upgrade.yml")
+if [ "$job_perms" = "$example_perms" ]; then echo "ok   the example caller grants the job's permissions"
+else echo "FAIL the example caller grants $example_perms, the job asks for $job_perms"; fails=$((fails + 1)); fi
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

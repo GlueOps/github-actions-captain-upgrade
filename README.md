@@ -10,40 +10,8 @@ so CI uses the same tools as a codespace.
 ## Use
 
 multy (`terraform-module-cloud-multy-prerequisites`) writes the caller into each captain repo as
-`.github/workflows/captain-upgrade.yml`:
-
-```yaml
-name: Captain upgrade
-run-name: ${{ inputs.mode }} ${{ inputs.component }} (by ${{ github.triggering_actor }})
-
-on:
-  workflow_dispatch:
-    inputs:
-      mode:
-        type: choice
-        options: [diff, upgrade]
-        default: diff
-      component:
-        description: upgrade needs one component, not all
-        type: choice
-        options: [all, crds, argocd, platform]
-        default: all
-
-permissions:
-  contents: read
-  issues: write # the approval issue
-
-jobs:
-  captain-upgrade:
-    uses: GlueOps/github-actions-captain-upgrade/.github/workflows/captain-upgrade.yml@<commit sha> # vX.Y.Z
-    with:
-      mode: ${{ inputs.mode }}
-      component: ${{ inputs.component }}
-      cluster-type: gluekube
-      autoglue-endpoint: ${{ vars.AUTOGLUE_ENDPOINT }}
-    secrets:
-      autoglue-api-key: ${{ secrets.AUTOGLUE_API_KEY }}
-```
+`.github/workflows/captain-upgrade.yml`: a copy of
+[`examples/captain-upgrade.yml`](examples/captain-upgrade.yml), with `<commit sha>` pinned to a release of this repo.
 
 Then open **Actions** -> **Captain upgrade** -> **Run workflow**.
 

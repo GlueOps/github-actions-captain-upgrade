@@ -1,0 +1,32 @@
+# The caller multy writes into each captain repo as .github/workflows/captain-upgrade.yml.
+# multy pins <commit sha> to a release of this repo; CI lints this file against the workflow it calls.
+name: Captain upgrade
+run-name: ${{ inputs.mode }} ${{ inputs.component }} (by ${{ github.triggering_actor }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [diff, upgrade]
+        default: diff
+      component:
+        description: upgrade needs one component, not all
+        type: choice
+        options: [all, crds, argocd, platform]
+        default: all
+
+permissions:
+  contents: read
+  issues: write # the approval issue
+
+jobs:
+  captain-upgrade:
+    uses: GlueOps/github-actions-captain-upgrade/.github/workflows/captain-upgrade.yml@<commit sha> # vX.Y.Z
+    with:
+      mode: ${{ inputs.mode }}
+      component: ${{ inputs.component }}
+      cluster-type: gluekube
+      autoglue-endpoint: ${{ vars.AUTOGLUE_ENDPOINT }}
+    secrets:
+      autoglue-api-key: ${{ secrets.AUTOGLUE_API_KEY }}

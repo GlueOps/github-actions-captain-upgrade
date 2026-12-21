@@ -8,6 +8,7 @@ the captain pins. multy writes the caller into each captain repo. README.md has 
 
 - `.github/workflows/captain-upgrade.yml`: the reusable workflow. The shell lives in its `env.LIB` block and runs
   inside the codespaces container.
+- `examples/captain-upgrade.yml`: the caller multy copies; CI lints it against the workflow.
 - `tests/lib.sh`: runs `LIB` (read from the workflow file) against stand-in binaries, and checks the workflow's guard
   rails (approval, key scope).
 - `tests/e2e.sh`: the workflow's step commands with the real `captain-utils` against kind, including a cancel.
