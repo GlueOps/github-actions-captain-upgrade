@@ -145,7 +145,7 @@ run_step Upgrade argocd 0
 log "upgrade argocd and kill it outright mid-apply, as a lost runner would: Helm stays pending-upgrade"
 upgrade_until_pending 4
 c=$(docker ps -q --filter "ancestor=$IMAGE" --filter network=kind)
-[ "$(wc -w <<<"$c")" = 1 ] || fail "want exactly one upgrade container to kill, found: ${c:-none}"
+[ "$(wc -w <<<"$c")" -eq 1 ] || fail "want exactly one upgrade container to kill, found: ${c:-none}"
 docker kill "$c" >/dev/null
 rc=0
 wait "$pid" || rc=$?
