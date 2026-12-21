@@ -74,8 +74,7 @@ that name without the first label (`example.com`).
   kill: shown in the diff's `state`, blocking upgrades, cleared by the documented fix. Only the connection differs (kind instead of
   `gluekube-ssh`), and the platform chart is diffed but not upgraded (it fails early on an empty cluster). It needs
   docker, kind and yq: `CODESPACES_TAG=<version> tests/e2e.sh`. CI uses the latest codespaces release.
-- Lint: `docker run --rm -v "$PWD":/w -w /w rhysd/actionlint:1.7.7`,
-  `docker run --rm -v "$PWD":/w -w /w ghcr.io/zizmorcore/zizmor:1.33.1 --offline .` and
-  `docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:v0.11.0 tests/lib.sh tests/e2e.sh` (CI also shellchecks
-  `LIB`, extracted with `yq '.env.LIB' .github/workflows/captain-upgrade.yml`).
+- Lint: run the actionlint, zizmor and shellcheck steps of `.github/workflows/ci.yml`, with the images it pins
+  (Renovate keeps those current). shellcheck also covers `LIB`, extracted with
+  `yq '.env.LIB' .github/workflows/captain-upgrade.yml`.
 - Changes to connecting, upgrading or cancelling are proven on a nonprod captain before release.
