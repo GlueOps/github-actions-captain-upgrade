@@ -17,10 +17,9 @@ jobs:
         with:
           app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
-          # only what release-please needs, not every permission the App is installed with
+          # what release-please needs (the pull-requests permission covers its labels); must not exceed the App's install
           permission-contents: write # release commits and tags
           permission-pull-requests: write # the release PR
-          permission-issues: write # its autorelease labels
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
