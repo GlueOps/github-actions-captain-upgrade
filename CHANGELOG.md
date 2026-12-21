@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.1.1...v1.2.0) (2026-12-21)
+
+
+### Features
+
+* pull the codespaces image through the ghcr.repo.gpkg.io proxy ([#17](https://github.com/GlueOps/github-actions-captain-upgrade/issues/17)) ([72214cb](https://github.com/GlueOps/github-actions-captain-upgrade/commit/72214cb70225e96e0b460d79865a0461f3402782))
+
 ## [1.1.1](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.1.0...v1.1.1) (2026-12-21)
 
 
