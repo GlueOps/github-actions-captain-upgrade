@@ -47,6 +47,6 @@ All in Docker or CI; see README "Development". Run actionlint, shellcheck, `test
 - Keys, secrets and the endpoint variable are managed by hand in the captain orgs, not by this repo or multy.
 - `tests/e2e.sh` runs steps as the runner does (a file under `bash --noprofile --norc -eo pipefail`), never `bash -c`:
   bash execs a `-c` string's last command itself, which hid a missing step `exec` in testing.
-- `cluster-type` selects `connect_<type>` in `LIB`; only `kubeadm` exists. It is set in the caller multy writes, not
-  in the run form, since a captain's type never changes. EKS (`aws eks update-kubeconfig`) comes later as `connect_eks`
-  with its own inputs; no `eks` value until that code exists.
+- `cluster-type` is `gluekube` or `aws-eks`; `connect` rejects anything else (`workflow_call` has no choice type). It
+  is set in the caller multy writes, not in the run form, since a captain's type never changes. `aws-eks` is listed
+  now and fails with "not supported yet" until its connection (`aws eks update-kubeconfig`, AWS credentials) is built.

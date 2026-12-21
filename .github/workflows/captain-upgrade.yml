@@ -14,16 +14,16 @@ on:
         type: string
         default: all
       cluster-type:
-        description: kubeadm (GlueKube, reached through AutoGlue and the bastion). eks comes later.
+        description: gluekube (reached through AutoGlue and the bastion) or aws-eks (not supported yet)
         type: string
         required: true
       autoglue-endpoint:
-        description: "kubeadm: the AutoGlue API URL, https://<host>/api/v1"
+        description: "gluekube: the AutoGlue API URL, https://<host>/api/v1"
         type: string
         default: ""
     secrets:
       autoglue-api-key:
-        description: "kubeadm: an AutoGlue API key that can see the cluster's organization"
+        description: "gluekube: an AutoGlue API key that can see the cluster's organization"
         required: false
 
 env:
@@ -38,13 +38,19 @@ env:
     declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
     pin() { yq ".versions[] | select(.name == \"${PIN[$1]}\") | .version" VERSIONS/glueops.yaml; }
 
-    connect_kubeadm() {
+    connect_gluekube() {
       export KUBECONFIG=/tmp/kubeconfig
       printf %s "$AUTOGLUE_API_KEY" | gluekube-ssh profile add ci --endpoint "$AUTOGLUE_ENDPOINT" --api-key-stdin
       unset AUTOGLUE_API_KEY
       gluekube-ssh kubectl "$CLUSTER" --profile ci --org "${CLUSTER#*.}" --kubeconfig "$KUBECONFIG" --detach
     }
-    connect() { "connect_$CLUSTER_TYPE"; }
+    connect() {
+      case $CLUSTER_TYPE in
+        gluekube) connect_gluekube ;;
+        aws-eks) echo "::error::cluster-type aws-eks is not supported yet"; return 1 ;;
+        *) echo "::error::Unknown cluster-type '$CLUSTER_TYPE': use gluekube or aws-eks"; return 1 ;;
+      esac
+    }
 
     show_diff() { # every component, even after one fails; fails at the end if any did
       local c rc failed="" comps=$COMPONENT

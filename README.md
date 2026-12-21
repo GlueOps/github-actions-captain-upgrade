@@ -39,7 +39,7 @@ jobs:
     with:
       mode: ${{ inputs.mode }}
       component: ${{ inputs.component }}
-      cluster-type: kubeadm
+      cluster-type: gluekube
       autoglue-endpoint: ${{ vars.AUTOGLUE_ENDPOINT }}
     secrets:
       autoglue-api-key: ${{ secrets.AUTOGLUE_API_KEY }}
@@ -58,9 +58,9 @@ Then open **Actions** -> **Captain upgrade** -> **Run workflow**.
 |---|---|
 | `mode` | `diff` (default) or `upgrade` |
 | `component` | `all` (default), `crds`, `argocd` or `platform`. `upgrade` needs one component. |
-| `cluster-type` | Selects how the workflow connects. `kubeadm` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) is the only one today; `eks` comes later. |
-| `autoglue-endpoint` | `kubeadm`: the AutoGlue API URL, `https://<host>/api/v1` |
-| `autoglue-api-key` (secret) | `kubeadm`: an AutoGlue API key that can see the cluster's organization |
+| `cluster-type` | How the workflow connects: `gluekube` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) or `aws-eks` (not supported yet: it fails with that error). Any other value fails. |
+| `autoglue-endpoint` | `gluekube`: the AutoGlue API URL, `https://<host>/api/v1` |
+| `autoglue-api-key` (secret) | `gluekube`: an AutoGlue API key that can see the cluster's organization |
 
 The cluster is the captain repo's name (for example `nonprod.example.com`); its AutoGlue organization is
 that name without the first label (`example.com`).

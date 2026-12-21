@@ -45,7 +45,7 @@ run() {
   shift
   : >"$work/calls"
   (cd "$work/captain" && env -i PATH="$work/bin:$PATH" HOME="$work" CALLS="$work/calls" \
-    CLUSTER_TYPE=kubeadm CLUSTER=nonprod.example.com AUTOGLUE_ENDPOINT=https://autoglue.example.com/api/v1 \
+    CLUSTER_TYPE=gluekube CLUSTER=nonprod.example.com AUTOGLUE_ENDPOINT=https://autoglue.example.com/api/v1 \
     AUTOGLUE_API_KEY=fake-key-for-tests COMPONENT=all "${envs[@]}" \
     bash -c "source '$work/lib.sh'; $*" </dev/null) >"$work/out" 2>&1 || got=$?
   if [ "$got" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: exit $got, want $want"; cat "$work/out"; fails=$((fails + 1)); fi
@@ -68,7 +68,11 @@ expect "profile add gets the endpoint and the key on stdin" '^gluekube-ssh profi
 expect "kubectl gets the cluster and its org" '^gluekube-ssh kubectl nonprod.example.com --profile ci --org example.com .*--detach \| stdin= key_env= *$'
 expect "the key is gone after connect" '^captain-utils after connect \| stdin= key_env= *$'
 
-run "unknown cluster type fails" 127 CLUSTER_TYPE=nope -- 'connect'
+run "aws-eks is not supported yet" 1 CLUSTER_TYPE=aws-eks -- 'connect'
+expect "it says so" '::error::cluster-type aws-eks is not supported yet' "$work/out"
+refute "and connects nothing" 'gluekube-ssh'
+run "an unknown cluster type fails" 1 CLUSTER_TYPE=kubeadm -- 'connect'
+expect "it lists the options" "Unknown cluster-type 'kubeadm': use gluekube or aws-eks" "$work/out"
 
 run "diff all in sync" 0 -- 'show_diff'
 expect "crds checked" '^captain-utils crds check --version v0.1.8'

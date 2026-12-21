@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the workflow's own Diff and Upgrade step commands, with the real captain-utils from the codespaces image,
 # against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade (Helm must record
-# failed, not pending-upgrade) and the re-run that repairs it. The kind connection replaces connect_kubeadm only.
+# failed, not pending-upgrade) and the re-run that repairs it. Only the connection differs: kind instead of
+# gluekube-ssh.
 # Needs docker, kind and yq v4 on PATH. Usage: CODESPACES_TAG=vX.Y.Z tests/e2e.sh
 set -euo pipefail
 : "${CODESPACES_TAG:?set CODESPACES_TAG to a GlueOps/codespaces release, e.g. the latest}"
@@ -55,7 +56,7 @@ RUN=$(yq '.env.RUN' "$wf")
 RUN=${RUN//'${{ github.workspace }}'/$work/captain}
 RUN="$RUN --network kind -v $work/kubeconfig:/kube/config:ro"
 LIB="$(yq '.env.LIB' "$wf")
-connect_kind() { export KUBECONFIG=/kube/config; }"
+connect() { export KUBECONFIG=/kube/config; }"
 # Runs a step's run block the way the runner does: written to a file, then bash --noprofile --norc -eo pipefail <file>.
 # (Not bash -c: that execs a script's last command by itself and would hide a missing exec.)
 step() {
@@ -64,7 +65,7 @@ step() {
   yq ".jobs.captain-upgrade.steps[] | select(.name == \"$1\") | .run" "$wf" >"$f"
   echo "$f"
 }
-export RUN LIB CLUSTER_TYPE=kind CLUSTER=nonprod.example.com
+export RUN LIB CLUSTER_TYPE=gluekube CLUSTER=nonprod.example.com
 
 (cd "$work/captain" && GITHUB_ENV="$work/github_env" bash --noprofile --norc -eo pipefail "$(step "Pick the codespaces image the captain pins")")
 IMAGE=$(sed -n 's/^IMAGE=//p' "$work/github_env")
