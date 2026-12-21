@@ -1,0 +1,11 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "packageRules": [
+    {
+      "description": "The approval step must use the same manual-approval ref as GlueOps/github-actions-opentofu-continuous-delivery itself, so it is bumped by hand.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["GlueOps/github-actions-opentofu-continuous-delivery"],
+      "enabled": false
+    }
+  ]
+}

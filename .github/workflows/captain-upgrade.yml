@@ -1,0 +1,120 @@
+# Reusable workflow: diff or upgrade a captain's CRDs, Argo CD or platform chart to the versions pinned in
+# VERSIONS/glueops.yaml. Called from each captain repo (see README.md); every upgrade waits for an approval.
+name: Captain upgrade
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: diff (every chosen component, changes nothing) or upgrade (one component, after an approval)
+        type: string
+        default: diff
+      component:
+        description: all, crds, argocd or platform (upgrade needs one component)
+        type: string
+        default: all
+      connection:
+        description: How to reach the cluster. Only gluekube today.
+        type: string
+        required: true
+      autoglue-endpoint:
+        description: "gluekube: the AutoGlue API URL, https://<host>/api/v1"
+        type: string
+        default: ""
+    secrets:
+      autoglue-api-key:
+        description: "gluekube: an AutoGlue API key that can see the cluster's organization"
+        required: false
+
+env:
+  MODE: ${{ inputs.mode }}
+  COMPONENT: ${{ inputs.component }}
+  CONNECTION: ${{ inputs.connection }}
+  CLUSTER: ${{ github.event.repository.name }}
+  AUTOGLUE_ENDPOINT: ${{ inputs.autoglue-endpoint }}
+  # Runs inside the codespaces container, from the captain repo root: eval "$LIB"; connect; show_diff|upgrade
+  # tests/lib.sh runs it with stand-in binaries.
+  LIB: |
+    set -euo pipefail
+    declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
+    pin() { yq ".versions[] | select(.name | test(\"^${PIN[$1]} *\$\")) | .version" VERSIONS/glueops.yaml; }
+
+    connect_gluekube() {
+      export KUBECONFIG=/tmp/kubeconfig
+      printf %s "$AUTOGLUE_API_KEY" | gluekube-ssh profile add ci --endpoint "$AUTOGLUE_ENDPOINT" --api-key-stdin
+      unset AUTOGLUE_API_KEY
+      gluekube-ssh kubectl "$CLUSTER" --profile ci --org "${CLUSTER#*.}" --kubeconfig "$KUBECONFIG" --detach
+    }
+    connect() { "connect_$CONNECTION"; }
+
+    show_diff() { # every component, even after one fails; fails at the end if any did
+      local c rc failed="" comps=$COMPONENT
+      [ "$comps" != all ] || comps="crds argocd platform"
+      for c in $comps; do
+        echo "::group::$c"
+        rc=0
+        if [ "$c" = crds ]; then
+          captain-utils crds check --version "$(pin crds)" || rc=$?
+          [ "$rc" != 1 ] || rc=0 # 1 = drift, which is a result, not a failure
+        else
+          captain-utils "$c" diff --version "$(pin "$c")" || rc=$?
+        fi
+        echo "::endgroup::"
+        [ "$rc" = 0 ] || { echo "::error::The $c diff failed (exit $rc)"; failed="$failed $c"; }
+      done
+      [ -z "$failed" ] || { echo "Failed:$failed"; return 1; }
+    }
+
+    upgrade() { # exec: a cancel must reach captain-utils itself, or Helm stays locked in pending-upgrade
+      if [ "$COMPONENT" = crds ]; then exec captain-utils crds apply --version "$(pin crds)" --yes; fi
+      exec captain-utils "$COMPONENT" upgrade --version "$(pin "$COMPONENT")" --yes
+    }
+  RUN: >-
+    docker run --rm --init --entrypoint bash -e HOME=/home/vscode
+    -e LIB -e COMPONENT -e CONNECTION -e CLUSTER -e AUTOGLUE_ENDPOINT -e AUTOGLUE_API_KEY
+    -v ${{ github.workspace }}:/repo -w /repo
+
+jobs:
+  captain-upgrade:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write # the approval issue
+    concurrency:
+      group: captain-upgrade-${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        with:
+          persist-credentials: false
+
+      - name: Diff
+        env:
+          AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+        run: |
+          tag=$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)
+          $RUN "ghcr.io/glueops/codespaces:$tag" -c 'eval "$LIB"; connect; show_diff'
+
+      ## DO NOT REMOVE THIS STEP: every upgrade must be approved.
+      - name: Approve
+        id: approve
+        if: inputs.mode == 'upgrade'
+        timeout-minutes: 60
+        uses: GlueOps/github-actions-opentofu-continuous-delivery/vendored/manual-approval@f77db6210b99a916ea1c16aa14722a3e96fe20e4 # trstringer/manual-approval v1.12.0, digest-pinned
+        with:
+          secret: ${{ github.token }}
+          approvers: ${{ github.triggering_actor }}
+          minimum-approvals: 1
+          issue-title: "Approve upgrade: ${{ github.event.repository.name }} (${{ inputs.component }})"
+          issue-body: >-
+            Upgrade ${{ inputs.component }} on ${{ github.event.repository.name }} to the version pinned at ${{ github.sha }}.
+            Read the diff in the Diff step first: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          exclude-workflow-initiator-as-approver: false
+
+      - name: Upgrade
+        if: inputs.mode == 'upgrade' && steps.approve.outcome == 'success'
+        env:
+          AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+        # Both execs matter (this one and the one in upgrade()): a cancel must reach captain-utils.
+        run: |
+          tag=$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)
+          exec $RUN "ghcr.io/glueops/codespaces:$tag" -c 'eval "$LIB"; connect; upgrade'
