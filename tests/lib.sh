@@ -72,7 +72,9 @@ run "aws-eks is not supported yet" 1 CLUSTER_TYPE=aws-eks -- 'connect'
 expect "it says so" '::error::cluster-type aws-eks is not supported yet' "$work/out"
 refute "and connects nothing" 'gluekube-ssh'
 run "an unknown cluster type fails" 1 CLUSTER_TYPE=kubeadm -- 'connect'
-expect "it lists the options" "Unknown cluster-type 'kubeadm': use gluekube or aws-eks" "$work/out"
+expect "it lists the options" "Pick a cluster-type: gluekube or aws-eks \\(got 'kubeadm'\\)" "$work/out"
+run "the example's placeholder fails" 1 CLUSTER_TYPE=choose-one -- 'connect'
+expect "it asks for a pick" "Pick a cluster-type: gluekube or aws-eks \\(got 'choose-one'\\)" "$work/out"
 
 run "state lists releases, apps and core pods" 0 -- 'show_state'
 expect "helm list -A --all (pending releases too)" '^helm list -A --all '
@@ -130,6 +132,12 @@ check "the key appears nowhere outside those steps" \
 check "steps run with pipefail (shell: bash)" ".jobs.captain-upgrade.defaults.run.shell == \"bash\" and ([$steps | select(has(\"shell\"))] | length == 0)"
 check "Upgrade execs docker" "$steps | select(.name == \"Upgrade\") | .run | contains(\"exec \$RUN \")"
 job_perms=$(yq -o json -I0 '.jobs.captain-upgrade.permissions' "$wf")
+ct=$(yq -o json -I0 '.on.workflow_dispatch.inputs.cluster-type | {"options": .options, "default": .default}' "$root/examples/captain-upgrade.yml")
+passed=$(yq '.jobs.captain-upgrade.with.cluster-type' "$root/examples/captain-upgrade.yml")
+# shellcheck disable=SC2016 # a literal GitHub expression
+if [ "$ct" = '{"options":["choose-one","gluekube","aws-eks"],"default":null}' ] && [ "$passed" = '${{ inputs.cluster-type }}' ]; then
+  echo "ok   the example asks for cluster-type, placeholder first, no default, and passes it on"
+else echo "FAIL the example's cluster-type input is $ct, passed as $passed"; fails=$((fails + 1)); fi
 example_perms=$(yq -o json -I0 '.permissions' "$root/examples/captain-upgrade.yml")
 if [ "$job_perms" = "$example_perms" ]; then echo "ok   the example caller grants the job's permissions"
 else echo "FAIL the example caller grants $example_perms, the job asks for $job_perms"; fails=$((fails + 1)); fi

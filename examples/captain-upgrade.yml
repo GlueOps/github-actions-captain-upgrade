@@ -1,7 +1,7 @@
 # The caller multy writes into each captain repo as .github/workflows/captain-upgrade.yml.
 # multy pins <commit sha> to a release of this repo; CI lints this file against the workflow it calls.
 name: Captain upgrade
-run-name: ${{ inputs.mode }} ${{ inputs.component }} (by ${{ github.triggering_actor }})
+run-name: ${{ inputs.mode }} ${{ inputs.component }} on ${{ inputs.cluster-type }} (by ${{ github.triggering_actor }})
 
 on:
   workflow_dispatch:
@@ -15,6 +15,11 @@ on:
         type: choice
         options: [all, crds, argocd, platform]
         default: all
+      cluster-type:
+        description: how to reach the cluster (the run fails until you pick one)
+        type: choice
+        options: [choose-one, gluekube, aws-eks] # a choice always shows one option: the placeholder forces a pick
+        required: true
 
 permissions:
   contents: read
@@ -26,7 +31,7 @@ jobs:
     with:
       mode: ${{ inputs.mode }}
       component: ${{ inputs.component }}
-      cluster-type: gluekube
+      cluster-type: ${{ inputs.cluster-type }}
       autoglue-endpoint: ${{ vars.AUTOGLUE_ENDPOINT }}
     secrets:
       autoglue-api-key: ${{ secrets.AUTOGLUE_API_KEY }}
