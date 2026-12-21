@@ -14,7 +14,7 @@ the captain pins. multy writes the caller into each captain repo. README.md has 
 - `tests/e2e.sh`: the workflow's step commands with the real `captain-utils` against kind, including a cancel
   and a release stuck in `pending-upgrade` by a hard kill.
 - `.github/workflows/ci.yml`: actionlint, zizmor (offline, default level), shellcheck (tests and the extracted
-  `LIB`), `tests/lib.sh`, and `tests/e2e.sh` with the latest codespaces release. `release-please.yml`: releases.
+  `LIB`), `tests/lib.sh`, and `tests/e2e.sh` with the latest codespaces release. `release-please.yaml`: releases.
 
 ## Build and test
 
@@ -55,3 +55,6 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
 - `cluster-type` is `gluekube` or `aws-eks`; `connect` rejects anything else (`workflow_call` has no choice type). It
   is set in the caller multy writes, not in the run form, since a captain's type never changes. `aws-eks` is listed
   now and fails with "not supported yet" until its connection (`aws eks update-kubeconfig`, AWS credentials) is built.
+- Release-please follows the GlueOps/skills `release-please` templates. Its App token asks only for contents and
+  pull-requests write: the `public-release-please` App is installed with exactly those, and asking for more (e.g.
+  issues) fails the token step with a 422.
