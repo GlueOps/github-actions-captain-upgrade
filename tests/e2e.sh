@@ -27,7 +27,7 @@ fail() { echo "FAIL $*"; exit 1; }
 k() { docker exec "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
 release_status() { k get secret -n glueops-core -l "owner=helm,name=argocd,version=$1" -o jsonpath='{.items[0].metadata.labels.status}'; }
 
-log "e2e: workflow steps against kind with ghcr.io/glueops/codespaces:$CODESPACES_TAG"
+log "e2e: workflow steps against kind with ghcr.repo.gpkg.io/glueops/codespaces:$CODESPACES_TAG"
 kind create cluster --name "$name" --wait 120s >/dev/null
 kind get kubeconfig --internal --name "$name" >"$work/kubeconfig"
 
@@ -72,7 +72,7 @@ export RUN LIB CLUSTER_TYPE=gluekube CLUSTER=nonprod.example.com RUNNER_TEMP="$w
 
 (cd "$work/captain" && GITHUB_ENV="$work/github_env" bash --noprofile --norc -eo pipefail "$(step "Pick the codespaces image the captain pins")")
 IMAGE=$(sed -n 's/^IMAGE=//p' "$work/github_env")
-[ "$IMAGE" = "ghcr.io/glueops/codespaces:$CODESPACES_TAG" ] || fail "image step picked '$IMAGE'"
+[ "$IMAGE" = "ghcr.repo.gpkg.io/glueops/codespaces:$CODESPACES_TAG" ] || fail "image step picked '$IMAGE'"
 export IMAGE
 log "ok   image step picked $IMAGE"
 

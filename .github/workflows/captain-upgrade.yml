@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
 
       - name: Pick the codespaces image the captain pins
-        run: echo "IMAGE=ghcr.io/glueops/codespaces:$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)" >> "$GITHUB_ENV"
+        run: echo "IMAGE=ghcr.repo.gpkg.io/glueops/codespaces:$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)" >> "$GITHUB_ENV"
 
       - name: Diff
         env:
