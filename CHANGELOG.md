@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.0.0...v1.1.0) (2026-12-21)
+
+
+### Features
+
+* pick the cluster type in the run form, with no default ([#13](https://github.com/GlueOps/github-actions-captain-upgrade/issues/13)) ([9ca811e](https://github.com/GlueOps/github-actions-captain-upgrade/commit/9ca811eee0b65a0137fe48d9dfcda13d50fa8f27))
+
 ## 1.0.0 (2026-12-21)
 
 
