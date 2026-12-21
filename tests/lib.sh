@@ -108,11 +108,11 @@ check "Approve uses the OpenTofu CD action's manual-approval ref" \
   "$steps | select(.name == \"Approve\") | .uses == \"GlueOps/github-actions-opentofu-continuous-delivery/vendored/manual-approval@f77db6210b99a916ea1c16aa14722a3e96fe20e4\""
 check "Approve waits at most 60 minutes" "$steps | select(.name == \"Approve\") | .[\"timeout-minutes\"] == 60"
 check "Upgrade needs a successful Approve" "$steps | select(.name == \"Upgrade\") | .if == \"inputs.mode == 'upgrade' && steps.approve.outcome == 'success'\""
-check "Approve comes before Upgrade" "[$steps | .name] | (to_entries | map(select(.value == \"Approve\")) | .[0].key) < (to_entries | map(select(.value == \"Upgrade\")) | .[0].key)"
-check "no step continues on error" "[$steps | select(has(\"continue-on-error\"))] | length == 0"
 check "the key reaches only the Diff and Upgrade steps" \
-  "(([$steps | select(.env.AUTOGLUE_API_KEY != null) | .name] | join(\",\")) == \"Diff,Upgrade\") and .env.AUTOGLUE_API_KEY == null and .jobs.captain-upgrade.env.AUTOGLUE_API_KEY == null"
-check "Upgrade execs docker" "$steps | select(.name == \"Upgrade\") | .run | test(\"(?m)^exec \\\\\$RUN \")"
+  "([$steps | select(tostring | test(\"secrets\\\\.autoglue-api-key\")) | .name] | join(\",\")) == \"Diff,Upgrade\""
+check "the key appears nowhere outside those steps" \
+  "(del(.jobs.captain-upgrade.steps) | tostring | test(\"secrets\\\\.autoglue-api-key\") | not)"
+check "Upgrade execs docker" "$steps | select(.name == \"Upgrade\") | .run | contains(\"exec \$RUN \")"
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

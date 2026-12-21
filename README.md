@@ -96,5 +96,6 @@ that name without the first label (`example.com`).
   `gluekube-ssh`), and the platform chart is diffed but not upgraded (it fails early on an empty cluster). It needs
   docker, kind and yq: `CODESPACES_TAG=<version> tests/e2e.sh`. CI uses the latest codespaces release.
 - Lint: `docker run --rm -v "$PWD":/w -w /w rhysd/actionlint:1.7.7` and
-  `docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:v0.11.0 tests/lib.sh`.
+  `docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:v0.11.0 tests/lib.sh tests/e2e.sh` (CI also shellchecks
+  `LIB`, extracted with `yq '.env.LIB' .github/workflows/captain-upgrade.yml`).
 - Changes to connecting, upgrading or cancelling are proven on a nonprod captain before release.

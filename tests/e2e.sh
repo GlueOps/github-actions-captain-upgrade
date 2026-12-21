@@ -11,7 +11,13 @@ wf="$root/.github/workflows/captain-upgrade.yml"
 name="cu-e2e-$$"
 # Under the repo, not /tmp: the bind mounts must exist where the Docker daemon runs.
 work=$(mktemp -d "$root/.e2e.XXXXXX")
-cleanup() { kind delete cluster --name "$name" >/dev/null 2>&1 || true; rm -rf "$work"; }
+export KUBECONFIG="$work/kind-kubeconfig" # kind would otherwise rewrite ~/.kube/config and its current context
+pid=""
+cleanup() {
+  [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+  kind delete cluster --name "$name" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
 trap cleanup EXIT
 
 log() { echo "== $(date +%T) $*"; }
@@ -58,7 +64,7 @@ step() {
   yq ".jobs.captain-upgrade.steps[] | select(.name == \"$1\") | .run" "$wf" >"$f"
   echo "$f"
 }
-export RUN LIB CLUSTER_TYPE=kind CLUSTER=nonprod.example.com AUTOGLUE_ENDPOINT="" AUTOGLUE_API_KEY=""
+export RUN LIB CLUSTER_TYPE=kind CLUSTER=nonprod.example.com
 
 (cd "$work/captain" && GITHUB_ENV="$work/github_env" bash --noprofile --norc -eo pipefail "$(step "Pick the codespaces image the captain pins")")
 IMAGE=$(sed -n 's/^IMAGE=//p' "$work/github_env")
@@ -103,6 +109,7 @@ done
 kill -INT "$pid"
 rc=0
 wait "$pid" || rc=$?
+pid=""
 [ "$rc" = 130 ] || { cat "$work/out"; fail "cancelled upgrade: exit $rc, want 130"; }
 expect_out 'interrupted after helm started applying'
 for _ in $(seq 1 50); do [ "$(release_status 2)" = failed ] && break; sleep 0.2; done
