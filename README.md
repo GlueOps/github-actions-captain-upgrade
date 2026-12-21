@@ -43,8 +43,11 @@ that name without the first label (`example.com`).
   from and re-runs don't stop an upgrade. The approval is the check: read the diff before approving.
 - **Green means Helm applied the manifests.** Nothing waits for pods; check Argo CD afterwards.
 - **Nothing is rolled back.** If an upgrade fails or is cancelled, Helm records the release as `failed`; fix
-  the cause and run the upgrade again. See "When a step fails or is interrupted" in the captain-utils
-  README for `pending-upgrade` and partial CRD applies.
+  the cause and run the upgrade again. The diff then compares with that failed release, so it can show no
+  changes even though part of it never reached the cluster: run the upgrade anyway. See "When a step fails or
+  is interrupted" in the captain-utils README for `pending-upgrade` and partial CRD applies.
+- **Big releases are slow.** Helm writes each object through the bastion tunnel; a few hundred objects take
+  minutes to diff and to apply.
 - **One upgrade at a time.** Upgrades queue behind each other, and GitHub keeps only one waiting run: starting
   a third replaces the queued one. Diffs don't wait for upgrades.
 - **Org settings:** captain repos need Issues enabled, and an org that allows only selected actions must allow
