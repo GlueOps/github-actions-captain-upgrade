@@ -45,7 +45,7 @@ run() {
   shift
   : >"$work/calls"
   (cd "$work/captain" && env -i PATH="$work/bin:$PATH" HOME="$work" CALLS="$work/calls" \
-    CONNECTION=gluekube CLUSTER=nonprod.example.com AUTOGLUE_ENDPOINT=https://autoglue.example.com/api/v1 \
+    CLUSTER_TYPE=kubeadm CLUSTER=nonprod.example.com AUTOGLUE_ENDPOINT=https://autoglue.example.com/api/v1 \
     AUTOGLUE_API_KEY=fake-key-for-tests COMPONENT=all "${envs[@]}" \
     bash -c "source '$work/lib.sh'; $*" </dev/null) >"$work/out" 2>&1 || got=$?
   if [ "$got" = "$want" ]; then echo "ok   $name"; else echo "FAIL $name: exit $got, want $want"; cat "$work/out"; fails=$((fails + 1)); fi
@@ -68,7 +68,7 @@ expect "profile add gets the endpoint and the key on stdin" '^gluekube-ssh profi
 expect "kubectl gets the cluster and its org" '^gluekube-ssh kubectl nonprod.example.com --profile ci --org example.com .*--detach \| stdin= key_env= *$'
 expect "the key is gone after connect" '^captain-utils after connect \| stdin= key_env= *$'
 
-run "unknown connection fails" 127 CONNECTION=nope -- 'connect'
+run "unknown cluster type fails" 127 CLUSTER_TYPE=nope -- 'connect'
 
 run "diff all in sync" 0 -- 'show_diff'
 expect "crds checked" '^captain-utils crds check --version v0.1.8'
@@ -96,6 +96,23 @@ refute "argocd upgrade is exec'd: nothing runs after it" 'after-upgrade' "$work/
 expect "argocd upgrade with the pin" '^captain-utils argocd upgrade --version 10.2.2 --yes'
 
 run "upgrade passes the CLI's exit code on" 1 COMPONENT=platform STUB_platform_upgrade=1 -- 'upgrade'
+
+# The workflow's guard rails, checked on the file itself.
+wf="$root/.github/workflows/captain-upgrade.yml"
+steps='.jobs.captain-upgrade.steps[]'
+check() { # check <name> <yq expression that must print true>
+  if [ "$(yq "$2" "$wf")" = true ]; then echo "ok   $1"; else echo "FAIL $1: $2"; fails=$((fails + 1)); fi
+}
+check "Approve runs for every upgrade" "$steps | select(.name == \"Approve\") | .if == \"inputs.mode == 'upgrade'\""
+check "Approve uses the OpenTofu CD action's manual-approval ref" \
+  "$steps | select(.name == \"Approve\") | .uses == \"GlueOps/github-actions-opentofu-continuous-delivery/vendored/manual-approval@f77db6210b99a916ea1c16aa14722a3e96fe20e4\""
+check "Approve waits at most 60 minutes" "$steps | select(.name == \"Approve\") | .[\"timeout-minutes\"] == 60"
+check "Upgrade needs a successful Approve" "$steps | select(.name == \"Upgrade\") | .if == \"inputs.mode == 'upgrade' && steps.approve.outcome == 'success'\""
+check "Approve comes before Upgrade" "[$steps | .name] | (to_entries | map(select(.value == \"Approve\")) | .[0].key) < (to_entries | map(select(.value == \"Upgrade\")) | .[0].key)"
+check "no step continues on error" "[$steps | select(has(\"continue-on-error\"))] | length == 0"
+check "the key reaches only the Diff and Upgrade steps" \
+  "(([$steps | select(.env.AUTOGLUE_API_KEY != null) | .name] | join(\",\")) == \"Diff,Upgrade\") and .env.AUTOGLUE_API_KEY == null and .jobs.captain-upgrade.env.AUTOGLUE_API_KEY == null"
+check "Upgrade execs docker" "$steps | select(.name == \"Upgrade\") | .run | test(\"(?m)^exec \\\\\$RUN \")"
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"

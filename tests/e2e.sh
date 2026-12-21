@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Runs the workflow's own Diff and Upgrade step commands, with the real captain-utils from the codespaces image,
+# against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade (Helm must record
+# failed, not pending-upgrade) and the re-run that repairs it. The kind connection replaces connect_kubeadm only.
+# Needs docker, kind and yq v4 on PATH. Usage: CODESPACES_TAG=vX.Y.Z tests/e2e.sh
+set -euo pipefail
+: "${CODESPACES_TAG:?set CODESPACES_TAG to a GlueOps/codespaces release, e.g. the latest}"
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+wf="$root/.github/workflows/captain-upgrade.yml"
+name="cu-e2e-$$"
+# Under the repo, not /tmp: the bind mounts must exist where the Docker daemon runs.
+work=$(mktemp -d "$root/.e2e.XXXXXX")
+cleanup() { kind delete cluster --name "$name" >/dev/null 2>&1 || true; rm -rf "$work"; }
+trap cleanup EXIT
+
+log() { echo "== $(date +%T) $*"; }
+fail() { echo "FAIL $*"; exit 1; }
+k() { docker exec "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
+release_status() { k get secret -n glueops-core -l "owner=helm,name=argocd,version=$1" -o jsonpath='{.items[0].metadata.labels.status}'; }
+
+log "e2e: workflow steps against kind with ghcr.io/glueops/codespaces:$CODESPACES_TAG"
+kind create cluster --name "$name" --wait 120s >/dev/null
+kind get kubeconfig --internal --name "$name" >"$work/kubeconfig"
+
+# The captain repo. Argo CD gets 300 extra ConfigMaps so its upgrade takes long enough to cancel mid-apply.
+mkdir -p "$work/captain/VERSIONS"
+cat >"$work/captain/VERSIONS/glueops.yaml" <<EOF
+versions:
+  - name: glueops_platform_helm_chart_version
+    version: v0.86.0
+  - name: argocd_helm_chart_version
+    version: 10.2.2
+  - name: codespace_version
+    version: $CODESPACES_TAG
+  - name: platform_crds_version
+    version: v0.1.8
+EOF
+echo "kubeadm: {enabled: true}" >"$work/captain/platform.yaml" # crds picks its CRD profiles from it
+{
+  echo "crds: {install: false} # as in captain repos: the CRDs come from the platform-crds bundle"
+  echo "extraObjects:"
+  for i in $(seq 1 300); do printf '  - {apiVersion: v1, kind: ConfigMap, metadata: {name: e2e-%s}, data: {i: "%s"}}\n' "$i" "$i"; done
+} >"$work/captain/argocd.yaml"
+
+# The workflow's env and steps, as GitHub would run them. The kind connection is the only addition.
+RUN=$(yq '.env.RUN' "$wf")
+# shellcheck disable=SC2016 # the literal expression text
+RUN=${RUN//'${{ github.workspace }}'/$work/captain}
+RUN="$RUN --network kind -v $work/kubeconfig:/kube/config:ro"
+LIB="$(yq '.env.LIB' "$wf")
+connect_kind() { export KUBECONFIG=/kube/config; }"
+# Runs a step's run block the way the runner does: written to a file, then bash --noprofile --norc -eo pipefail <file>.
+# (Not bash -c: that execs a script's last command by itself and would hide a missing exec.)
+step() {
+  local f
+  f="$work/step-${1// /-}.sh"
+  yq ".jobs.captain-upgrade.steps[] | select(.name == \"$1\") | .run" "$wf" >"$f"
+  echo "$f"
+}
+export RUN LIB CLUSTER_TYPE=kind CLUSTER=nonprod.example.com AUTOGLUE_ENDPOINT="" AUTOGLUE_API_KEY=""
+
+(cd "$work/captain" && GITHUB_ENV="$work/github_env" bash --noprofile --norc -eo pipefail "$(step "Pick the codespaces image the captain pins")")
+IMAGE=$(sed -n 's/^IMAGE=//p' "$work/github_env")
+[ "$IMAGE" = "ghcr.io/glueops/codespaces:$CODESPACES_TAG" ] || fail "image step picked '$IMAGE'"
+export IMAGE
+log "ok   image step picked $IMAGE"
+
+# run_step <Diff|Upgrade> <component> <expected exit>: the step's run block, in the captain repo, output in $work/out
+run_step() {
+  local rc=0
+  (cd "$work/captain" && COMPONENT=$2 bash --noprofile --norc -eo pipefail "$(step "$1")") >"$work/out" 2>&1 || rc=$?
+  [ "$rc" = "$3" ] || { cat "$work/out"; fail "$1 $2: exit $rc, want $3"; }
+  log "ok   $1 $2 exit $rc"
+}
+expect_out() { grep -qE -- "$1" "$work/out" || { cat "$work/out"; fail "output has no '$1'"; }; }
+
+log "diff all on an empty cluster: CRD drift is a result, Argo CD diffs as an install, platform fails (its AppProject CRD is not there yet)"
+run_step Diff all 1
+expect_out '::group::crds'
+expect_out '::group::argocd'
+expect_out '^Failed: platform$'
+
+log "upgrade crds, then diff them: in sync"
+run_step Upgrade crds 0
+run_step Diff crds 0
+expect_out 'in sync with platform-crds v0.1.8'
+
+log "upgrade argocd: install (revision 1)"
+run_step Upgrade argocd 0
+[ "$(release_status 1)" = deployed ] || fail "revision 1 is $(release_status 1)"
+
+log "upgrade argocd and cancel it mid-apply, as GitHub does (SIGINT to the step's process)"
+upgrade_step=$(step Upgrade)
+(cd "$work/captain" && COMPONENT=argocd exec bash --noprofile --norc -eo pipefail "$upgrade_step") >"$work/out" 2>&1 &
+pid=$!
+for _ in $(seq 1 600); do
+  [ "$(release_status 2 2>/dev/null)" = pending-upgrade ] && break
+  kill -0 "$pid" 2>/dev/null || { cat "$work/out"; fail "the upgrade ended before Helm started applying"; }
+  sleep 0.2
+done
+[ "$(release_status 2)" = pending-upgrade ] || fail "Helm never started revision 2"
+kill -INT "$pid"
+rc=0
+wait "$pid" || rc=$?
+[ "$rc" = 130 ] || { cat "$work/out"; fail "cancelled upgrade: exit $rc, want 130"; }
+expect_out 'interrupted after helm started applying'
+for _ in $(seq 1 50); do [ "$(release_status 2)" = failed ] && break; sleep 0.2; done
+[ "$(release_status 2)" = failed ] || fail "after the cancel revision 2 is $(release_status 2), want failed"
+log "ok   cancel: exit 130 and revision 2 is failed, not pending-upgrade"
+
+log "re-run the upgrade: it repairs the release (revision 3)"
+run_step Upgrade argocd 0
+[ "$(release_status 3)" = deployed ] || fail "revision 3 is $(release_status 3)"
+
+log "all passed"

@@ -8,12 +8,16 @@ the captain pins. multy writes the caller into each captain repo. README.md has 
 
 - `.github/workflows/captain-upgrade.yml`: the reusable workflow. The shell lives in its `env.LIB` block and runs
   inside the codespaces container.
-- `tests/lib.sh`: runs `LIB` (read from the workflow file) against stand-in binaries.
-- `.github/workflows/ci.yml`: actionlint, shellcheck (tests and the extracted `LIB`), `tests/lib.sh`. `release-please.yml`: releases.
+- `tests/lib.sh`: runs `LIB` (read from the workflow file) against stand-in binaries, and checks the workflow's guard
+  rails (approval, key scope).
+- `tests/e2e.sh`: the workflow's step commands with the real `captain-utils` against kind, including a cancel.
+- `.github/workflows/ci.yml`: actionlint, shellcheck (tests and the extracted `LIB`), `tests/lib.sh`, and `tests/e2e.sh`
+  with the latest codespaces release. `release-please.yml`: releases.
 
 ## Build and test
 
-All in Docker or CI; see README "Development". Run actionlint, shellcheck and `tests/lib.sh` before every push.
+All in Docker or CI; see README "Development". Run actionlint, shellcheck, `tests/lib.sh` and
+`tests/e2e.sh` before every push.
 
 ## Rules
 
@@ -41,5 +45,8 @@ All in Docker or CI; see README "Development". Run actionlint, shellcheck and `t
 - Pins are matched with `==`: YAML itself drops the trailing space multy writes after one pin name (unquoted scalar);
   `tests/lib.sh` keeps that space in its fixture.
 - Keys, secrets and the endpoint variable are managed by hand in the captain orgs, not by this repo or multy.
-- `connection` selects `connect_<name>` in `LIB`; only `gluekube` exists. EKS (`aws eks update-kubeconfig`) comes
-  later as `connect_eks` with its own inputs.
+- `tests/e2e.sh` runs steps as the runner does (a file under `bash --noprofile --norc -eo pipefail`), never `bash -c`:
+  bash execs a `-c` string's last command itself, which hid a missing step `exec` in testing.
+- `cluster-type` selects `connect_<type>` in `LIB`; only `kubeadm` exists. It is set in the caller multy writes, not
+  in the run form, since a captain's type never changes. EKS (`aws eks update-kubeconfig`) comes later as `connect_eks`
+  with its own inputs; no `eks` value until that code exists.

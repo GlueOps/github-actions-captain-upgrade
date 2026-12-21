@@ -23,7 +23,23 @@ jobs:
       - name: shellcheck (tests and the workflow's LIB)
         run: |
           yq '.env.LIB' .github/workflows/captain-upgrade.yml > "$RUNNER_TEMP/lib.sh"
-          docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP:/t" -w /w koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d -s bash tests/lib.sh /t/lib.sh # v0.11.0
+          docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP:/t" -w /w koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d -s bash tests/lib.sh tests/e2e.sh /t/lib.sh # v0.11.0
 
       - name: LIB with stand-in binaries
         run: tests/lib.sh
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        with:
+          persist-credentials: false
+
+      - name: Latest codespaces release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "CODESPACES_TAG=$(gh api repos/GlueOps/codespaces/releases/latest -q .tag_name)" >> "$GITHUB_ENV"
+
+      - name: Workflow steps against kind (real captain-utils, cancel mid-upgrade)
+        run: kind version && tests/e2e.sh

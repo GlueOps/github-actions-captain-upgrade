@@ -39,7 +39,7 @@ jobs:
     with:
       mode: ${{ inputs.mode }}
       component: ${{ inputs.component }}
-      connection: gluekube
+      cluster-type: kubeadm
       autoglue-endpoint: ${{ vars.AUTOGLUE_ENDPOINT }}
     secrets:
       autoglue-api-key: ${{ secrets.AUTOGLUE_API_KEY }}
@@ -58,9 +58,9 @@ Then open **Actions** -> **Captain upgrade** -> **Run workflow**.
 |---|---|
 | `mode` | `diff` (default) or `upgrade` |
 | `component` | `all` (default), `crds`, `argocd` or `platform`. `upgrade` needs one component. |
-| `connection` | How to reach the cluster. `gluekube` (kubeadm clusters through AutoGlue and the bastion) is the only one today. |
-| `autoglue-endpoint` | `gluekube`: the AutoGlue API URL, `https://<host>/api/v1` |
-| `autoglue-api-key` (secret) | `gluekube`: an AutoGlue API key that can see the cluster's organization |
+| `cluster-type` | Selects how the workflow connects. `kubeadm` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) is the only one today; `eks` comes later. |
+| `autoglue-endpoint` | `kubeadm`: the AutoGlue API URL, `https://<host>/api/v1` |
+| `autoglue-api-key` (secret) | `kubeadm`: an AutoGlue API key that can see the cluster's organization |
 
 The cluster is the captain repo's name (for example `nonprod.example.com`); its AutoGlue organization is
 that name without the first label (`example.com`).
@@ -88,6 +88,13 @@ that name without the first label (`example.com`).
 - `tests/lib.sh` runs the workflow's `LIB` block (read from the workflow file) against stand-in `gluekube-ssh` and
   `captain-utils`. It needs bash 4+ and mikefarah yq v4: `tests/lib.sh`, or in Docker:
   `docker run --rm -v "$PWD":/w -w /w --entrypoint bash ghcr.io/glueops/codespaces:<version> tests/lib.sh`.
+- `tests/lib.sh` also checks the workflow's guard rails on the file itself: the approval step, its pin and timeout,
+  the Upgrade condition, and that the key reaches only the Diff and Upgrade steps.
+- `tests/e2e.sh` runs the workflow's own step commands, as the runner does, with the real `captain-utils` from a
+  codespaces image against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade
+  (Helm must record `failed`, exit 130) and the re-run that repairs it. Only the connection differs (kind instead of
+  `gluekube-ssh`), and the platform chart is diffed but not upgraded (it fails early on an empty cluster). It needs
+  docker, kind and yq: `CODESPACES_TAG=<version> tests/e2e.sh`. CI uses the latest codespaces release.
 - Lint: `docker run --rm -v "$PWD":/w -w /w rhysd/actionlint:1.7.7` and
   `docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:v0.11.0 tests/lib.sh`.
 - Changes to connecting, upgrading or cancelling are proven on a nonprod captain before release.

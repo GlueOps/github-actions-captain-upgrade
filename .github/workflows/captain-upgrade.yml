@@ -13,22 +13,22 @@ on:
         description: all, crds, argocd or platform (upgrade needs one component)
         type: string
         default: all
-      connection:
-        description: How to reach the cluster. Only gluekube today.
+      cluster-type:
+        description: kubeadm (GlueKube, reached through AutoGlue and the bastion). eks comes later.
         type: string
         required: true
       autoglue-endpoint:
-        description: "gluekube: the AutoGlue API URL, https://<host>/api/v1"
+        description: "kubeadm: the AutoGlue API URL, https://<host>/api/v1"
         type: string
         default: ""
     secrets:
       autoglue-api-key:
-        description: "gluekube: an AutoGlue API key that can see the cluster's organization"
+        description: "kubeadm: an AutoGlue API key that can see the cluster's organization"
         required: false
 
 env:
   COMPONENT: ${{ inputs.component }}
-  CONNECTION: ${{ inputs.connection }}
+  CLUSTER_TYPE: ${{ inputs.cluster-type }}
   CLUSTER: ${{ github.event.repository.name }}
   AUTOGLUE_ENDPOINT: ${{ inputs.autoglue-endpoint }}
   # Runs inside the codespaces container, from the captain repo root: eval "$LIB"; connect; show_diff|upgrade
@@ -38,13 +38,13 @@ env:
     declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
     pin() { yq ".versions[] | select(.name == \"${PIN[$1]}\") | .version" VERSIONS/glueops.yaml; }
 
-    connect_gluekube() {
+    connect_kubeadm() {
       export KUBECONFIG=/tmp/kubeconfig
       printf %s "$AUTOGLUE_API_KEY" | gluekube-ssh profile add ci --endpoint "$AUTOGLUE_ENDPOINT" --api-key-stdin
       unset AUTOGLUE_API_KEY
       gluekube-ssh kubectl "$CLUSTER" --profile ci --org "${CLUSTER#*.}" --kubeconfig "$KUBECONFIG" --detach
     }
-    connect() { "connect_$CONNECTION"; }
+    connect() { "connect_$CLUSTER_TYPE"; }
 
     show_diff() { # every component, even after one fails; fails at the end if any did
       local c rc failed="" comps=$COMPONENT
@@ -72,7 +72,7 @@ env:
     }
   RUN: >-
     docker run --rm --init --entrypoint bash -e HOME=/home/vscode
-    -e LIB -e COMPONENT -e CONNECTION -e CLUSTER -e AUTOGLUE_ENDPOINT -e AUTOGLUE_API_KEY
+    -e LIB -e COMPONENT -e CLUSTER_TYPE -e CLUSTER -e AUTOGLUE_ENDPOINT -e AUTOGLUE_API_KEY
     -v ${{ github.workspace }}:/repo -w /repo
 
 jobs:
