@@ -48,6 +48,8 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
   failure.
 - Pins are matched with `==`: YAML itself drops the trailing space multy writes after one pin name (unquoted scalar);
   `tests/lib.sh` keeps that space in its fixture.
+- The codespaces image is pulled through `ghcr.repo.gpkg.io`, a pull-through proxy of ghcr.io, hardcoded (not an
+  input). Its tag is the captain's `codespace_version`.
 - Keys, secrets and the endpoint variable are managed by hand in the captain orgs, not by this repo or multy.
 - The job sets `shell: bash` (GitHub's default `bash -e` has no pipefail, so the Diff step's `tee` would hide a failed
   diff). `tests/e2e.sh` runs steps as the runner does (a file under `bash --noprofile --norc -eo pipefail`), never `bash -c`:

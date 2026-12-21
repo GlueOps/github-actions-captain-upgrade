@@ -4,8 +4,8 @@ A reusable GitHub Actions workflow that diffs or upgrades a GlueOps captain's pl
 platform Helm chart to the versions pinned in the captain repo's `VERSIONS/glueops.yaml`. Every upgrade
 waits for an approval in an issue.
 
-It runs `captain-utils` and `gluekube-ssh` from the codespaces image the captain pins (`codespace_version`),
-so CI uses the same tools as a codespace.
+It runs `captain-utils` and `gluekube-ssh` from the codespaces image the captain pins (`codespace_version`), pulled through the
+`ghcr.repo.gpkg.io` proxy of ghcr.io, so CI uses the same tools as a codespace.
 
 ## Use
 
@@ -65,7 +65,7 @@ that name without the first label (`example.com`).
 
 - `tests/lib.sh` runs the workflow's `LIB` block (read from the workflow file) against stand-in `gluekube-ssh` and
   `captain-utils`. It needs bash 4+ and mikefarah yq v4: `tests/lib.sh`, or in Docker:
-  `docker run --rm -v "$PWD":/w -w /w --entrypoint bash ghcr.io/glueops/codespaces:<version> tests/lib.sh`.
+  `docker run --rm -v "$PWD":/w -w /w --entrypoint bash ghcr.repo.gpkg.io/glueops/codespaces:<version> tests/lib.sh`.
 - `tests/lib.sh` also checks the workflow's guard rails on the file itself: the approval step, its pin and timeout,
   the Upgrade condition, and that the key reaches only the Diff and Upgrade steps.
 - `tests/e2e.sh` runs the workflow's own step commands, as the runner does, with the real `captain-utils` from a
