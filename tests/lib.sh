@@ -108,10 +108,12 @@ check() { # check <name> <yq expression that must print true>
   if [ "$(yq "$2" "$wf")" = true ]; then echo "ok   $1"; else echo "FAIL $1: $2"; fails=$((fails + 1)); fi
 }
 check "Approve runs for every upgrade" "$steps | select(.name == \"Approve\") | .if == \"inputs.mode == 'upgrade'\""
-check "Approve uses the OpenTofu CD action's manual-approval ref" \
-  "$steps | select(.name == \"Approve\") | .uses == \"GlueOps/github-actions-opentofu-continuous-delivery/vendored/manual-approval@f77db6210b99a916ea1c16aa14722a3e96fe20e4\""
-check "Approve waits at most 60 minutes" "$steps | select(.name == \"Approve\") | .[\"timeout-minutes\"] == 60"
-check "Upgrade needs a successful Approve" "$steps | select(.name == \"Upgrade\") | .if == \"inputs.mode == 'upgrade' && steps.approve.outcome == 'success'\""
+check "Approve uses the OpenTofu CD action's manual-approval image" \
+  "$steps | select(.name == \"Approve\") | .uses == \"docker://ghcr.repo.gpkg.io/glueops/manual-approval:v2.1.2@sha256:122d8d4d85f1081a7b9cc57d4d030b082c325a98f19b74aeca7c6556ac5bc289\""
+check "Approve waits 15 minutes" "$steps | select(.name == \"Approve\") | .with[\"timeout-minutes\"] == 15"
+check "Approve's step timeout is longer than its own" "$steps | select(.name == \"Approve\") | .[\"timeout-minutes\"] > .with[\"timeout-minutes\"]"
+check "Upgrade needs an approved Approve" "$steps | select(.name == \"Upgrade\") | .if == \"inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved'\""
+check "the approval issue links the diff artifact, not the diff" "$steps | select(.name == \"Approve\") | .with[\"issue-body\"] | contains(\"steps.diff.outputs.artifact-url\")"
 check "the key reaches only the Diff and Upgrade steps" \
   "([$steps | select(tostring | test(\"secrets\\\\.autoglue-api-key\")) | .name] | join(\",\")) == \"Diff,Upgrade\""
 check "the key appears nowhere outside those steps" \

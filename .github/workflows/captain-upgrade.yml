@@ -102,14 +102,24 @@ jobs:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
         run: | # single quotes: LIB expands inside the container
           # shellcheck disable=SC2016
-          $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_diff'
+          $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_diff' 2>&1 | tee "$RUNNER_TEMP/captain-diff.txt"
+
+      # An artifact, not the issue: the diff can hold credentials, and issues are emailed.
+      - name: Upload the diff
+        id: diff
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/captain-diff.txt
+          archive: false
+          if-no-files-found: ignore
 
       ## DO NOT REMOVE THIS STEP: every upgrade must be approved.
       - name: Approve
         id: approve
         if: inputs.mode == 'upgrade'
-        timeout-minutes: 60
-        uses: GlueOps/github-actions-opentofu-continuous-delivery/vendored/manual-approval@f77db6210b99a916ea1c16aa14722a3e96fe20e4 # trstringer/manual-approval v1.12.0, digest-pinned
+        timeout-minutes: 20 # a backstop: the action's own 15-minute timeout closes the issue, this would not
+        uses: docker://ghcr.repo.gpkg.io/glueops/manual-approval:v2.1.2@sha256:122d8d4d85f1081a7b9cc57d4d030b082c325a98f19b74aeca7c6556ac5bc289
         with:
           secret: ${{ github.token }}
           approvers: ${{ github.triggering_actor }}
@@ -117,10 +127,12 @@ jobs:
           issue-title: "Approve upgrade: ${{ github.event.repository.name }} (${{ inputs.component }})"
           issue-body: >-
             Upgrade ${{ inputs.component }} on ${{ github.event.repository.name }} to the version pinned at ${{ github.sha }}.
-            Read the diff in the Diff step first: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Read the diff first: ${{ steps.diff.outputs.artifact-url }}
+            (run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+          timeout-minutes: 15
 
       - name: Upgrade
-        if: inputs.mode == 'upgrade' && steps.approve.outcome == 'success'
+        if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved'
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
         run: |

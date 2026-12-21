@@ -34,11 +34,11 @@ All in Docker or CI; see README "Development". Run actionlint, shellcheck, `test
   Tested on a real cluster: job containers (`container:`) get no signal on cancel, and a shell between tini and
   `captain-utils` keeps the signal from it; both leave Helm in `pending-upgrade`. With both execs, Helm records
   `failed` about 1.5 s after a cancel.
-- Upgrade mode always asks for approval, through the same vendored manual-approval ref as
-  GlueOps/github-actions-opentofu-continuous-delivery (bump it only to that action's ref), approved by whoever
-  started the run.
-- Full diffs go to the run log, as when running locally. The approval issue only links to the run (issues are
-  emailed).
+- Upgrade mode always asks for approval, through the same manual-approval image (pinned by digest) as
+  GlueOps/github-actions-opentofu-continuous-delivery (bump it only to that action's pin), approved by whoever
+  started the run, with the action's own 15-minute timeout. Upgrade runs only on `approval-status == 'approved'`.
+- Full diffs go to the run log, as when running locally, and to a `captain-diff.txt` artifact on every run. The
+  approval issue only links to the artifact and the run (issues are emailed).
 - No validation of its own: the CLIs report a missing key, endpoint or an unknown component. Nothing blocks an
   upgrade: not CRD drift, a missing release, re-runs or the branch. No rollout wait: green means Helm applied it.
 - `show_diff` checks every chosen component even after one fails, then fails. `crds check` exit 1 is drift, not a

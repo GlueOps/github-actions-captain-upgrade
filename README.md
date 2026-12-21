@@ -17,8 +17,9 @@ Then open **Actions** -> **Captain upgrade** -> **Run workflow**.
 
 - `diff` (the default) shows, in the run log, what an upgrade of each chosen component would change. It
   changes nothing.
-- `upgrade` shows the diff of one component, opens an issue, and waits up to 60 minutes for whoever started the
-  run to comment `approve` or `deny`. After `approve` it upgrades that component.
+- `upgrade` shows the diff of one component, opens an issue, and waits up to 15 minutes for whoever started the
+  run to comment `approve` or `deny`. After `approve` it upgrades that component. A timeout or a cancel closes
+  the issue and upgrades nothing.
 
 ## Inputs
 
@@ -35,8 +36,9 @@ that name without the first label (`example.com`).
 
 ## What to know
 
-- **Full diffs are in the run log.** They can contain credentials from the Helm values, so keep captain repos
-  private and their log retention short. The approval issue only links to the run.
+- **Full diffs are in the run log** and in the run's `captain-diff.txt` artifact, uploaded on every run. They can
+  contain credentials from the Helm values, so keep captain repos private and their log and artifact retention
+  short. The approval issue only links to the artifact and the run.
 - **Nothing is checked first.** CRD drift, a missing release (Helm installs it), the branch the run started
   from and re-runs don't stop an upgrade. The approval is the check: read the diff before approving.
 - **Green means Helm applied the manifests.** Nothing waits for pods; check Argo CD afterwards.
@@ -46,7 +48,8 @@ that name without the first label (`example.com`).
 - **One upgrade at a time.** Upgrades queue behind each other, and GitHub keeps only one waiting run: starting
   a third replaces the queued one. Diffs don't wait for upgrades.
 - **Org settings:** captain repos need Issues enabled, and an org that allows only selected actions must allow
-  this workflow, `GlueOps/github-actions-opentofu-continuous-delivery` and `actions/checkout`.
+  this workflow, `actions/checkout` and `actions/upload-artifact`; the approval runs the
+  `ghcr.repo.gpkg.io/glueops/manual-approval` image.
 - **Cancelling is safe** while `captain-utils` runs: the signal reaches it, and it records the failure before
   it exits. Don't replace the `exec` calls in the workflow: without them the signal stops at a shell and Helm
   stays locked in `pending-upgrade`.

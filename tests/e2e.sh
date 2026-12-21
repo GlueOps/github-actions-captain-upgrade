@@ -65,7 +65,8 @@ step() {
   yq ".jobs.captain-upgrade.steps[] | select(.name == \"$1\") | .run" "$wf" >"$f"
   echo "$f"
 }
-export RUN LIB CLUSTER_TYPE=gluekube CLUSTER=nonprod.example.com
+mkdir -p "$work/runner_temp"
+export RUN LIB CLUSTER_TYPE=gluekube CLUSTER=nonprod.example.com RUNNER_TEMP="$work/runner_temp"
 
 (cd "$work/captain" && GITHUB_ENV="$work/github_env" bash --noprofile --norc -eo pipefail "$(step "Pick the codespaces image the captain pins")")
 IMAGE=$(sed -n 's/^IMAGE=//p' "$work/github_env")
@@ -87,6 +88,10 @@ run_step Diff all 1
 expect_out '::group::crds'
 expect_out '::group::argocd'
 expect_out '^Failed: platform$'
+# The Diff step also saves its output for the artifact: the same diff, and the step's exit code is kept.
+cmp -s "$work/out" "$RUNNER_TEMP/captain-diff.txt" || fail "captain-diff.txt differs from the step's output"
+grep -q 'e2e-300, ConfigMap (v1) has been added' "$RUNNER_TEMP/captain-diff.txt" || fail "captain-diff.txt has no Argo CD diff"
+log "ok   captain-diff.txt holds the whole diff"
 
 log "upgrade crds, then diff them: in sync"
 run_step Upgrade crds 0
