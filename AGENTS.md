@@ -59,3 +59,6 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
 - Release-please follows the GlueOps/skills `release-please` templates. Its App token asks only for contents and
   pull-requests write: the `public-release-please` App is installed with exactly those, and asking for more (e.g.
   issues) fails the token step with a 422.
+- Renovate PRs run no CI: the org Renovate preset puts its skip-CI marker in every commit body. Kept on purpose, with
+  no `commitBody` override here. Before merging a Renovate PR, push a commit to it so
+  CI runs. Releases are unaffected: squash merges use the PR body, which has no marker.
