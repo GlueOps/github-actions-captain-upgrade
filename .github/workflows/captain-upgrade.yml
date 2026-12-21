@@ -94,7 +94,9 @@ jobs:
       - name: Diff
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
-        run: $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_diff'
+        run: | # single quotes: LIB expands inside the container
+          # shellcheck disable=SC2016
+          $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_diff'
 
       ## DO NOT REMOVE THIS STEP: every upgrade must be approved.
       - name: Approve
@@ -115,4 +117,6 @@ jobs:
         if: inputs.mode == 'upgrade' && steps.approve.outcome == 'success'
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
-        run: exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'
+        run: |
+          # shellcheck disable=SC2016
+          exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'
