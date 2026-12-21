@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
 
       - name: actionlint (includes shellcheck on run blocks)
-        run: docker run --rm -v "$PWD:/w" -w /w rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
+        run: docker run --rm -v "$PWD:/w" -w /w rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
       - name: zizmor (GitHub Actions security)
         run: docker run --rm -v "$PWD:/w" -w /w ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 --offline --no-progress .
@@ -36,7 +36,7 @@ jobs:
           sed 's#uses: GlueOps/github-actions-captain-upgrade/.github/workflows/captain-upgrade.yml@.*#uses: ./.github/workflows/captain-upgrade.yml#' \
             examples/captain-upgrade.yml >"$d/.github/workflows/caller.yml"
           grep -q 'uses: ./.github/workflows/captain-upgrade.yml$' "$d/.github/workflows/caller.yml"
-          docker run --rm -v "$d:/w" -w /w rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
+          docker run --rm -v "$d:/w" -w /w rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
       - name: LIB with stand-in binaries
         run: tests/lib.sh
