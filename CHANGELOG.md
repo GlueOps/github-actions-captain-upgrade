@@ -1,0 +1,18 @@
+# Changelog
+
+## 1.0.0 (2026-12-21)
+
+
+### Features
+
+* add the captain upgrade reusable workflow ([#1](https://github.com/GlueOps/github-actions-captain-upgrade/issues/1)) ([c73e11b](https://github.com/GlueOps/github-actions-captain-upgrade/commit/c73e11bb86815f521a800b574c4295f62b1ce3d9))
+
+
+### Bug Fixes
+
+* **ci:** request only the permissions the release app is installed with ([#2](https://github.com/GlueOps/github-actions-captain-upgrade/issues/2)) ([b328f45](https://github.com/GlueOps/github-actions-captain-upgrade/commit/b328f454df3a9378fbe4e243c93fc859be9a1934))
+
+
+### Miscellaneous Chores
+
+* align release-please with the GlueOps skills templates ([#4](https://github.com/GlueOps/github-actions-captain-upgrade/issues/4)) ([ac287ff](https://github.com/GlueOps/github-actions-captain-upgrade/commit/ac287ff7f5b23d9dbdcd06d5e8ba2481be268354))
