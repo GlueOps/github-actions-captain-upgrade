@@ -57,7 +57,8 @@ RUN=${RUN//'${{ github.workspace }}'/$work/captain}
 RUN="$RUN --network kind -v $work/kubeconfig:/kube/config:ro"
 LIB="$(yq '.env.LIB' "$wf")
 connect() { export KUBECONFIG=/kube/config; }"
-# Runs a step's run block the way the runner does: written to a file, then bash --noprofile --norc -eo pipefail <file>.
+# Runs a step's run block the way the runner does with the job's shell: bash, written to a file, then
+# bash --noprofile --norc -eo pipefail <file>.
 # (Not bash -c: that execs a script's last command by itself and would hide a missing exec.)
 step() {
   local f

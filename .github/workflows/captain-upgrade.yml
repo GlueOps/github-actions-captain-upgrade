@@ -89,6 +89,9 @@ jobs:
       issues: write # the approval issue
     concurrency:
       group: captain-upgrade-${{ inputs.mode }}
+    defaults:
+      run:
+        shell: bash # pipefail: without it the Diff step's tee hides a failed diff and Approve still runs
     steps:
       - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
         with:
@@ -118,7 +121,7 @@ jobs:
       - name: Approve
         id: approve
         if: inputs.mode == 'upgrade'
-        timeout-minutes: 20 # a backstop: the action's own 15-minute timeout closes the issue, this would not
+        timeout-minutes: 20 # a backstop, longer than the action's own 15 minutes (as its README asks)
         uses: docker://ghcr.repo.gpkg.io/glueops/manual-approval:v2.1.2@sha256:122d8d4d85f1081a7b9cc57d4d030b082c325a98f19b74aeca7c6556ac5bc289
         with:
           secret: ${{ github.token }}

@@ -118,6 +118,7 @@ check "the key reaches only the Diff and Upgrade steps" \
   "([$steps | select(tostring | test(\"secrets\\\\.autoglue-api-key\")) | .name] | join(\",\")) == \"Diff,Upgrade\""
 check "the key appears nowhere outside those steps" \
   "(del(.jobs.captain-upgrade.steps) | tostring | test(\"secrets\\\\.autoglue-api-key\") | not)"
+check "steps run with pipefail (shell: bash)" ".jobs.captain-upgrade.defaults.run.shell == \"bash\" and ([$steps | select(has(\"shell\"))] | length == 0)"
 check "Upgrade execs docker" "$steps | select(.name == \"Upgrade\") | .run | contains(\"exec \$RUN \")"
 job_perms=$(yq -o json -I0 '.jobs.captain-upgrade.permissions' "$wf")
 example_perms=$(yq -o json -I0 '.permissions' "$root/examples/captain-upgrade.yml")

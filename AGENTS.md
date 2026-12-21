@@ -46,7 +46,8 @@ All in Docker or CI; see README "Development". Run actionlint, shellcheck, `test
 - Pins are matched with `==`: YAML itself drops the trailing space multy writes after one pin name (unquoted scalar);
   `tests/lib.sh` keeps that space in its fixture.
 - Keys, secrets and the endpoint variable are managed by hand in the captain orgs, not by this repo or multy.
-- `tests/e2e.sh` runs steps as the runner does (a file under `bash --noprofile --norc -eo pipefail`), never `bash -c`:
+- The job sets `shell: bash` (GitHub's default `bash -e` has no pipefail, so the Diff step's `tee` would hide a failed
+  diff). `tests/e2e.sh` runs steps as the runner does (a file under `bash --noprofile --norc -eo pipefail`), never `bash -c`:
   bash execs a `-c` string's last command itself, which hid a missing step `exec` in testing.
 - `cluster-type` is `gluekube` or `aws-eks`; `connect` rejects anything else (`workflow_call` has no choice type). It
   is set in the caller multy writes, not in the run form, since a captain's type never changes. `aws-eks` is listed
