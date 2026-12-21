@@ -3,9 +3,26 @@
   "packageRules": [
     {
       "description": "The approval step must use the same manual-approval image as GlueOps/github-actions-opentofu-continuous-delivery itself, so it is bumped by hand.",
-      "matchManagers": ["github-actions"],
-      "matchPackageNames": ["ghcr.repo.gpkg.io/glueops/manual-approval"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "ghcr.repo.gpkg.io/glueops/manual-approval"
+      ],
       "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Images run with `docker run` in workflow steps, pinned as image:tag@digest; the github-actions manager only reads uses:, container: and services:.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "docker run [^\\n]*?(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }
