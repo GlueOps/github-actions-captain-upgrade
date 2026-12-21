@@ -48,7 +48,7 @@ env:
       case $CLUSTER_TYPE in
         gluekube) connect_gluekube ;;
         aws-eks) echo "::error::cluster-type aws-eks is not supported yet"; return 1 ;;
-        *) echo "::error::Unknown cluster-type '$CLUSTER_TYPE': use gluekube or aws-eks"; return 1 ;;
+        *) echo "::error::Pick a cluster-type: gluekube or aws-eks (got '$CLUSTER_TYPE')"; return 1 ;;
       esac
     }
 

@@ -29,7 +29,7 @@ Then open **Actions** -> **Captain upgrade** -> **Run workflow**.
 |---|---|
 | `mode` | `diff` (default) or `upgrade` |
 | `component` | `all` (default), `crds`, `argocd` or `platform`. `upgrade` needs one component. |
-| `cluster-type` | How the workflow connects: `gluekube` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) or `aws-eks` (not supported yet: it fails with that error). Any other value fails. |
+| `cluster-type` | How the workflow connects: `gluekube` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) or `aws-eks` (not supported yet: it fails with that error). Any other value fails. The example caller asks for it in the run form, with no default: its first option, `choose-one`, fails the run. |
 | `autoglue-endpoint` | `gluekube`: the AutoGlue API URL, `https://<host>/api/v1` |
 | `autoglue-api-key` (secret) | `gluekube`: an AutoGlue API key that can see the cluster's organization |
 
