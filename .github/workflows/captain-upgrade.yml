@@ -54,7 +54,7 @@ env:
 
     show_state() { # what the diff can't show: release status, app sync and health, core pods; never fails the run
       echo "::group::state"
-      helm list -A || echo "::warning::helm list failed"
+      helm list -A --all || echo "::warning::helm list failed" # --all: pending-* releases too
       kubectl get applications.argoproj.io -A || echo "::warning::could not list the Argo CD applications"
       kubectl get pods -n glueops-core || echo "::warning::could not list the glueops-core pods"
       echo "::endgroup::"

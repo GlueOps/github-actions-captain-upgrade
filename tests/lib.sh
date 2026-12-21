@@ -75,7 +75,7 @@ run "an unknown cluster type fails" 1 CLUSTER_TYPE=kubeadm -- 'connect'
 expect "it lists the options" "Unknown cluster-type 'kubeadm': use gluekube or aws-eks" "$work/out"
 
 run "state lists releases, apps and core pods" 0 -- 'show_state'
-expect "helm list -A" '^helm list -A '
+expect "helm list -A --all (pending releases too)" '^helm list -A --all '
 expect "the Argo CD applications" '^kubectl get applications.argoproj.io -A '
 expect "the glueops-core pods" '^kubectl get pods -n glueops-core '
 run "state never fails the run" 0 STUB_list__A=1 STUB_get_applications_argoproj_io=1 STUB_get_pods=1 -- 'show_state'

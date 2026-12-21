@@ -16,7 +16,7 @@ multy (`terraform-module-cloud-multy-prerequisites`) writes the caller into each
 Then open **Actions** -> **Captain upgrade** -> **Run workflow**.
 
 - `diff` (the default) shows, in the run log, what an upgrade of each chosen component would change. It
-  changes nothing. Every diff (in both modes) starts with a `state` group: `helm list -A`, the Argo CD
+  changes nothing. Every diff (in both modes) starts with a `state` group: `helm list -A --all` (stuck `pending-*` releases too), the Argo CD
   applications (`kubectl get applications.argoproj.io -A`) and the `glueops-core` pods. If one of those can't be
   read, the run warns and goes on.
 - `upgrade` shows the diff of one component, opens an issue, and waits up to 15 minutes for whoever started the
