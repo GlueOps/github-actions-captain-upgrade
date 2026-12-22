@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.2.0...v1.3.0) (2026-12-22)
+
+
+### Features
+
+* **deps:** update actions/checkout action to v7 ([#10](https://github.com/GlueOps/github-actions-captain-upgrade/issues/10)) ([5def30b](https://github.com/GlueOps/github-actions-captain-upgrade/commit/5def30b9f4f2bb8869cfe2a9431da9dd8376883e))
+* **deps:** update actions/create-github-app-token action to v3.4.0 ([#9](https://github.com/GlueOps/github-actions-captain-upgrade/issues/9)) ([ce43d79](https://github.com/GlueOps/github-actions-captain-upgrade/commit/ce43d799ace462a18e84b951c8d9b29c1c798ca1))
+* **deps:** update dependency ubuntu to v26 ([#11](https://github.com/GlueOps/github-actions-captain-upgrade/issues/11)) ([b12dbae](https://github.com/GlueOps/github-actions-captain-upgrade/commit/b12dbae171300f4b54f8533610e44b326468b2a4))
+
+
+### Dependencies
+
+* update rhysd/actionlint docker tag to v1.7.12 ([#6](https://github.com/GlueOps/github-actions-captain-upgrade/issues/6)) ([e49a49c](https://github.com/GlueOps/github-actions-captain-upgrade/commit/e49a49c08b29a2f3254732e45346063ba1831a13))
+
 ## [1.2.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.1.1...v1.2.0) (2026-12-21)
 
 
