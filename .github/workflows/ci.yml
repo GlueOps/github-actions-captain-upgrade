@@ -32,7 +32,7 @@ jobs:
         run: |
           d=$(mktemp -d "$RUNNER_TEMP/caller.XXXXXX") && chmod 755 "$d"
           mkdir -p "$d/.github/workflows" "$d/.git" # actionlint finds the project by its .git
-          cp .github/workflows/captain-upgrade.yml "$d/.github/workflows/"
+          cp .github/workflows/captain-upgrade.yml "$d/.github/workflows/" && cp .github/actionlint.yaml "$d/.github/"
           sed 's#uses: GlueOps/github-actions-captain-upgrade/.github/workflows/captain-upgrade.yml@.*#uses: ./.github/workflows/captain-upgrade.yml#' \
             examples/captain-upgrade.yml >"$d/.github/workflows/caller.yml"
           grep -q 'uses: ./.github/workflows/captain-upgrade.yml$' "$d/.github/workflows/caller.yml"
