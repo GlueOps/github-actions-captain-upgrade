@@ -9,7 +9,7 @@ permissions: {} # release-please uses the App token, not GITHUB_TOKEN
 
 jobs:
   release-please:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       # An App token (unlike GITHUB_TOKEN) lets release PRs run the required checks.
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

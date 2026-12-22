@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -32,7 +32,7 @@ jobs:
         run: |
           d=$(mktemp -d "$RUNNER_TEMP/caller.XXXXXX") && chmod 755 "$d"
           mkdir -p "$d/.github/workflows" "$d/.git" # actionlint finds the project by its .git
-          cp .github/workflows/captain-upgrade.yml "$d/.github/workflows/"
+          cp .github/workflows/captain-upgrade.yml "$d/.github/workflows/" && cp .github/actionlint.yaml "$d/.github/"
           sed 's#uses: GlueOps/github-actions-captain-upgrade/.github/workflows/captain-upgrade.yml@.*#uses: ./.github/workflows/captain-upgrade.yml#' \
             examples/captain-upgrade.yml >"$d/.github/workflows/caller.yml"
           grep -q 'uses: ./.github/workflows/captain-upgrade.yml$' "$d/.github/workflows/caller.yml"
@@ -42,7 +42,7 @@ jobs:
         run: tests/lib.sh
 
   e2e:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
