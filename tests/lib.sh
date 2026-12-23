@@ -23,7 +23,7 @@ versions:
 EOF
 
 # Stand-ins: log every call; exit codes come from STUB_<sub>_<cmd> (e.g. STUB_crds_check=1).
-for b in gluekube-ssh captain-utils helm kubectl; do
+for b in gluekube-ssh captain-utils helm kubectl docker; do
   cat >"$work/bin/$b" <<'EOF'
 #!/usr/bin/env bash
 name=$(basename "$0")
@@ -111,6 +111,13 @@ refute "argocd upgrade is exec'd: nothing runs after it" 'after-upgrade' "$work/
 expect "argocd upgrade with the pin" '^captain-utils argocd upgrade --version 10.2.2 --yes'
 
 run "upgrade passes the CLI's exit code on" 1 COMPONENT=platform STUB_platform_upgrade=1 -- 'upgrade'
+
+# The Pull step, with a stand-in docker
+yq '.jobs.captain-upgrade.steps[] | select(.name == "Pull the image") | .run' "$root/.github/workflows/captain-upgrade.yml" >"$work/pull.sh"
+run "pull the image" 0 IMAGE=example.com/image:v1-slim -- "source '$work/pull.sh'"
+expect "it pulls the picked image" '^docker pull -q example.com/image:v1-slim '
+run "a failed pull stops the job" 1 IMAGE=example.com/image:v1-slim STUB_pull__q=1 -- "source '$work/pull.sh'"
+expect "it says what to check" '::error::Could not pull example.com/image:v1-slim.*codespace_version' "$work/out"
 
 # The workflow's guard rails, checked on the file itself.
 wf="$root/.github/workflows/captain-upgrade.yml"
