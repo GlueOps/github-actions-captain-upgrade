@@ -25,7 +25,7 @@ Every run, in both modes, writes the same report to the run log and to its `capt
 
 1. **Versions**: installed and pinned.
 2. **Problems**: releases that aren't `deployed` (stuck `pending-*` ones too), Argo CD applications that aren't
-   `Synced` and `Healthy`, and pods in any namespace that aren't ready. They were there before any upgrade. If one of
+   `Synced` and `Healthy`, pods in any namespace that aren't ready, and on EKS, unhealthy Calico components. They were there before any upgrade. If one of
    these can't be read, the run warns and goes on.
 3. **Diffs**: for each component, the objects that change, then the full diff.
 4. **Lists**: all applications, pods and releases.
@@ -35,7 +35,7 @@ Every run, in both modes, writes the same report to the run log and to its `capt
 | Input | Meaning |
 |---|---|
 | `mode` | `diff` (default) or `upgrade` |
-| `component` | `all` (default), `crds`, `argocd` or `platform`. `upgrade` needs one component. |
+| `component` | `all` (default), `crds`, `argocd`, `platform`, or `calico` (`aws-eks` only). `upgrade` needs one component. |
 | `cluster-type` | How the workflow connects: `gluekube` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) or `aws-eks` (EKS clusters, reached through the AWS hub account). Any other value fails. The example caller asks for it in the run form, with no default: its first option, `choose-one`, fails the run. |
 | `autoglue-endpoint` | `gluekube`: the AutoGlue API URL, `https://<host>/api/v1` |
 | `autoglue-api-key` (secret) | `gluekube`: an AutoGlue API key that can see the cluster's organization |
@@ -61,6 +61,19 @@ connects to that captain's cluster. The report starts with the AWS role and the 
 
 If a run can't connect, its error annotation says what to check. After fixing `main.tf`, start a new run: **Re-run** uses the old
 commit.
+
+### Calico
+
+On EKS, Calico is the cluster's network. Upgrade it first, and let it finish before you upgrade anything else.
+
+- **Helm only updates the Tigera operator.** The operator then updates Calico's CRDs and restarts `calico-node` on every node, one at a
+  time by default. The diff can't show that.
+- **It is finished** when a new diff shows the pinned version under "Calico version the nodes run" and all Calico components healthy.
+- **A cancel doesn't stop a rollout** once the operator has the new version.
+- **To go back,** pin the previous versions (`calico_helm_chart_version`, and the operator and calicoctl versions in `calico.yaml`)
+  and upgrade again. Never `helm uninstall` it: that removes the cluster's network.
+- **First installs are done by hand.** With no `calico` release the diff fails, so there is nothing to approve: the install
+  removes `aws-node` first.
 
 ## What to know
 
@@ -97,7 +110,8 @@ commit.
 - `tests/e2e.sh` runs the workflow's own step commands, as the runner does, with the real `captain-utils` from a
   slim codespaces image against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade
   (Helm must record `failed`, exit 130) and the re-run that repairs it, and a release left `pending-upgrade` by a hard
-  kill: shown in the report, blocking upgrades, cleared by the documented fix. Only the connection differs (kind instead of
+  kill: shown in the report, blocking upgrades, cleared by the documented fix. It also diffs and upgrades the Calico chart, with Calico
+  itself switched off, and checks that the diffs change nothing. Only the connection differs (kind instead of
   `gluekube-ssh`), and the platform chart is diffed but not upgraded (it fails early on an empty cluster). It needs
   docker, kind and yq: `CODESPACES_TAG=<version> tests/e2e.sh`. CI uses the latest codespaces release.
 - Lint: run the actionlint, zizmor and shellcheck steps of `.github/workflows/ci.yml`, with the images it pins

@@ -24,7 +24,7 @@ trap cleanup EXIT
 
 log() { echo "== $(date +%T) $*"; }
 fail() { echo "FAIL $*"; exit 1; }
-k() { docker exec "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
+k() { docker exec -i "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
 release_status() { k get secret -n glueops-core -l "owner=helm,name=argocd,version=$1" -o jsonpath='{.items[0].metadata.labels.status}'; }
 
 log "e2e: workflow steps against kind with ghcr.repo.gpkg.io/glueops/codespaces:$CODESPACES_TAG-slim"
@@ -171,5 +171,39 @@ k delete secret -n glueops-core sh.helm.release.v1.argocd.v4 >/dev/null
 run_step Upgrade argocd 0
 [ "$(release_status 4)" = deployed ] || fail "after the fix revision 4 is $(release_status 4), want deployed"
 log "ok   stuck release: shown by the diff, blocks upgrades, fixed by deleting its record"
+
+log "calico (aws-eks): with no calico release the diff fails, so there is nothing to approve, and aws-node stays"
+export CLUSTER_TYPE=aws-eks
+sed -i '$a\  - name: calico_helm_chart_version\n    version: v3.31.7' "$work/captain/VERSIONS/glueops.yaml"
+# The operator alone: Calico itself would replace kind's own networking.
+printf '%s: {enabled: false}\n' installation apiServer goldmane whisker >"$work/captain/calico.yaml"
+k create -f - >/dev/null <<'EOF'
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: aws-node, namespace: kube-system}
+spec:
+  selector: {matchLabels: {app: aws-node}}
+  template:
+    metadata: {labels: {app: aws-node}}
+    spec: {nodeSelector: {none: matches}, containers: [{name: pause, image: registry.k8s.io/pause:3.10}]}
+EOF
+run_step Diff calico 1
+expect_out 'No Calico diff to approve'
+k get ds aws-node -n kube-system >/dev/null || fail "the diff removed aws-node"
+
+log "calico: a diff changes nothing, the upgrade applies it"
+docker run --rm --network kind -v "$work/kubeconfig:/kube/config:ro" -v "$work/captain:/repo:ro" -e KUBECONFIG=/kube/config --entrypoint helm "$IMAGE" \
+  install calico tigera-operator --repo https://docs.tigera.io/calico/charts --version v3.31.4 -n tigera-operator --create-namespace -f /repo/calico.yaml >/dev/null
+calico_revisions() { k get secret -n tigera-operator -l owner=helm,name=calico --no-headers | wc -l; }
+run_step Diff calico 0
+expect_out 'tigera-operator, tigera-operator, Deployment \(apps\) has changed:'
+expect_out '^Not in this diff'
+[ "$(calico_revisions)" = 1 ] || fail "the diff made a calico revision"
+k get ds aws-node -n kube-system >/dev/null || fail "the diff removed aws-node"
+run_step Upgrade calico 0
+[ "$(calico_revisions)" = 2 ] || fail "want 2 calico revisions, got $(calico_revisions)"
+! k get ds aws-node -n kube-system >/dev/null 2>&1 || fail "the upgrade left aws-node"
+run_step Diff calico 0
+expect_out 'no changes for calico'
 
 log "all passed"

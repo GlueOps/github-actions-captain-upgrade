@@ -11,9 +11,9 @@ on:
         options: [diff, upgrade]
         default: diff
       component:
-        description: upgrade needs one component, not all
+        description: upgrade needs one component, not all; calico is only for aws-eks
         type: choice
-        options: [all, crds, argocd, platform]
+        options: [all, crds, argocd, platform, calico]
         default: all
       cluster-type:
         description: how to reach the cluster (the run fails until you pick one)

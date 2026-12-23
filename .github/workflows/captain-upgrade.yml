@@ -10,7 +10,7 @@ on:
         type: string
         default: diff
       component:
-        description: all, crds, argocd or platform (upgrade needs one component)
+        description: all, crds, argocd, platform or calico (upgrade needs one component; calico is aws-eks only)
         type: string
         default: all
       cluster-type:
@@ -38,7 +38,7 @@ env:
   # tests/lib.sh runs it with stand-in binaries.
   LIB: |
     set -euo pipefail
-    declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
+    declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version [calico]=calico_helm_chart_version)
     tmp=$(mktemp -d)
     pin() { yq ".versions[] | select(.name == \"${PIN[$1]}\") | .version" VERSIONS/glueops.yaml; }
 
@@ -103,6 +103,9 @@ env:
       cp VERSIONS/glueops.yaml "$tmp/pins/VERSIONS/"
       captain-utils versions diff --captain-dir "$tmp/pins" 2>&1 | grep -v 'rows left out$' ||
         echo "::warning::could not compare the versions"
+      # The table has Helm's version of Calico. The operator sets this one once every node runs it.
+      [ "$CLUSTER_TYPE" != aws-eks ] ||
+        echo "Calico version the nodes run: $(kubectl get installations.operator.tigera.io default -o jsonpath='{.status.calicoVersion}' || echo unknown)"
     }
 
     # What the diff can't show: release status, app sync and health, pods. Never fails the run.
@@ -121,10 +124,15 @@ env:
       # shellcheck disable=SC2016 # awk's fields, not the shell's
       show_unhealthy pods 'NR > 1 && $4 != "Completed" { split($3, ready, "/"); if (ready[1] != ready[2] || $4 != "Running") print }' \
         kubectl get pods -A
+      if [ "$CLUSTER_TYPE" = aws-eks ]; then
+        # shellcheck disable=SC2016
+        show_unhealthy "Calico components" 'NR > 1 && ($2 != "True" || $3 != "False" || $4 != "False")' kubectl get tigerastatus
+      fi
     }
     show_lists() {
       local name
-      for name in applications pods releases; do
+      for name in applications pods releases "Calico components"; do
+        [ -e "$tmp/$name" ] || continue # Calico only on EKS
         echo "::group::All $name"
         banner "ALL $name"
         cat "$tmp/$name"
@@ -149,15 +157,38 @@ env:
       if [ -s "$tmp/diff" ]; then print_diff "$tmp/diff"; else cat "$tmp/crds-err"; echo "::warning::no line-by-line CRD changes to show"; fi
     }
 
+    show_calico_diff() { # no diff command either: without --yes and a terminal, the upgrade prints it and stops there (exit 2)
+      local rc=0
+      captain-utils aws calico upgrade -o json </dev/null >"$tmp/calico" 2>"$tmp/calico-err" || rc=$?
+      case "$rc $(yq -p json -oy .changed "$tmp/calico")" in
+        "2 true")
+          echo "Not in this diff: the operator also updates Calico's CRDs and restarts calico-node on every node."
+          yq -p json -oy .diff "$tmp/calico" >"$tmp/diff"
+          print_diff "$tmp/diff"
+          ;;
+        "2 false") echo "helm diff: no changes for calico in tigera-operator" ;;
+        *) # it stopped before the diff, e.g. no calico release: --yes would then remove aws-node and do a first install
+          cat "$tmp/calico-err"
+          echo "::error::No Calico diff to approve. This only upgrades an existing calico release: do a first install by hand."
+          return 1
+          ;;
+      esac
+    }
+
     show_diff() { # every component, even after one fails; fails at the end if any did
       local c rc failed="" comps=$COMPONENT
-      [ "$comps" != all ] || comps="crds argocd platform"
+      if [ "$comps" = all ]; then
+        comps="crds argocd platform"
+        [ "$CLUSTER_TYPE" != aws-eks ] || comps="calico $comps"
+      fi
       for c in $comps; do
         banner "DIFF: $c, to $(pin "$c")"
         rc=0
         if [ "$c" = crds ]; then
           captain-utils crds check --version "$(pin crds)" || rc=$?
           [ "$rc" != 1 ] || { rc=0; show_crd_changes; } # 1 = drift, which is a result, not a failure
+        elif [ "$c" = calico ]; then
+          show_calico_diff || rc=$?
         else
           captain-utils "$c" diff --version "$(pin "$c")" >"$tmp/diff" || rc=$?
           print_diff "$tmp/diff"
@@ -171,6 +202,10 @@ env:
       local rc=0
       echo "$CLUSTER: diff of $COMPONENT, $(date -u '+%F %T UTC')"
       exec 3>&1 # a failure inside connect exits with stdout still sent to stderr
+      if [ "$COMPONENT" = calico ] && [ "$CLUSTER_TYPE" != aws-eks ]; then
+        echo "::error::calico is only for aws-eks, and this run is $CLUSTER_TYPE. Nothing was changed."
+        return 1
+      fi
       trap 'echo "Could not connect to the cluster: see the run log." >&3' EXIT
       connect >&2
       trap - EXIT
@@ -187,6 +222,7 @@ env:
     # locked in pending-upgrade.
     upgrade() {
       if [ "$COMPONENT" = crds ]; then exec captain-utils crds apply --version "$(pin crds)" --yes; fi
+      if [ "$COMPONENT" = calico ]; then exec captain-utils aws calico upgrade --yes; fi # it reads the pin itself
       exec captain-utils "$COMPONENT" upgrade --version "$(pin "$COMPONENT")" --yes
     }
   RUN: >-
@@ -302,6 +338,10 @@ jobs:
           # The trap: without it, a cancel while connecting is lost and the upgrade still starts. exec clears it.
           # shellcheck disable=SC2016
           exec $RUN "$IMAGE" -c 'eval "$LIB"; trap "exit 130" INT; connect; upgrade'
+
+      - name: Say how to tell that Calico is done
+        if: inputs.component == 'calico' && steps.upgrade.outcome == 'success'
+        run: echo "::notice title=Calico is still rolling out::Helm is done, and the operator now restarts calico-node on every node. It is finished when a new diff shows the pinned version as the one the nodes run, and all Calico components as healthy. Don't upgrade anything else before that."
 
       - name: Say what to do after a failed or cancelled upgrade
         if: always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')

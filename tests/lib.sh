@@ -82,7 +82,9 @@ module "captain" {
   node_pools = [{ "name" : "a", "spot" : false }]
 }
 EOF
-eks=(CLUSTER_TYPE=aws-eks AWS_ACCESS_KEY_ID=fake-id AWS_SECRET_ACCESS_KEY=fake-secret AWS_SESSION_TOKEN=fake-token)
+# In sync Calico: the diff ends in exit 2, because the command stops where it would ask to confirm.
+calico_ok=(STUB_aws_calico=2 OUT_aws_calico='{"changed": false}')
+eks=(CLUSTER_TYPE=aws-eks "${calico_ok[@]}" AWS_ACCESS_KEY_ID=fake-id AWS_SECRET_ACCESS_KEY=fake-secret AWS_SESSION_TOKEN=fake-token)
 # shellcheck disable=SC2016 # expands in the LIB shell
 run "connect to EKS" 0 "${eks[@]}" -- 'connect; cat "$AWS_CONFIG_FILE"; captain-utils after connect'
 expect "through the captain profile" '^aws eks update-kubeconfig --name captain-cluster --profile captain \|'
@@ -180,6 +182,31 @@ run "a failed CRD check fails the diff" 1 STUB_crds_check=2 -- 'show_diff'
 
 run "diff one component" 0 COMPONENT=platform -- 'show_diff'
 refute "only that component" 'crds check|argocd diff'
+
+run "all on EKS starts with calico" 0 CLUSTER_TYPE=aws-eks "${calico_ok[@]}" -- 'show_diff'
+expect "calico, crds, argocd, platform" '^calico crds argocd platform $' <(sed -nE 's/^  DIFF: ([a-z]+),.*/\1/p' "$work/out" | tr '\n' ' '; echo)
+expect "the calico diff never says yes" '^captain-utils aws calico upgrade -o json \|'
+run "all on gluekube has no calico" 0 -- 'show_diff'
+refute "no calico call" 'calico'
+run "calico changes" 0 COMPONENT=calico CLUSTER_TYPE=aws-eks STUB_aws_calico=2 \
+  OUT_aws_calico='{"changed": true, "diff": "ns, op, Deployment (apps) has changed:\\n- image: old\\n+ image: new\\n"}' -- 'show_diff'
+expect "it lists the objects" '^OBJECTS THAT CHANGE: 1$' "$work/out"
+expect "and the diff" '^\+ image: new$' "$work/out"
+expect "and what the diff leaves out" '^Not in this diff: the operator' "$work/out"
+run "no calico release: nothing to approve" 1 COMPONENT=calico CLUSTER_TYPE=aws-eks STUB_aws_calico=2 OUT_aws_calico='{"changed": null}' -- 'show_diff'
+expect "it says to install by hand" '::error::No Calico diff to approve' "$work/out"
+run "a failed calico diff" 1 COMPONENT=calico CLUSTER_TYPE=aws-eks STUB_aws_calico=1 OUT_aws_calico='{"changed": null}' ERR_aws_calico='the reason' -- 'show_diff'
+expect "it shows the reason" '^the reason$' "$work/out"
+run "calico on gluekube" 1 COMPONENT=calico -- 'report 2>/dev/null'
+expect "the artifact says why" '::error::calico is only for aws-eks, and this run is gluekube' "$work/out"
+refute "and it never connects" 'gluekube-ssh'
+run "calico health" 0 CLUSTER_TYPE=aws-eks OUT_get_tigerastatus='NAME  AVAILABLE  PROGRESSING  DEGRADED  SINCE\ncalico  True  True  False  1m\nippools  True  False  False  1m' -- 'show_problems'
+expect "a rollout is flagged" '^UNHEALTHY Calico components:$' "$work/out"
+expect "with its row" '^calico  True  True' "$work/out"
+refute "not the healthy one" '^ippools' "$work/out"
+run "upgrade calico" 0 COMPONENT=calico CLUSTER_TYPE=aws-eks -- 'upgrade; echo after-upgrade'
+expect "it says yes" '^captain-utils aws calico upgrade --yes \|'
+refute "calico is exec'd: nothing runs after it" 'after-upgrade' "$work/out"
 
 run "upgrade crds" 0 COMPONENT=crds -- 'upgrade; echo after-upgrade'
 expect "crds apply with the pin" '^captain-utils crds apply --version v0.1.8 --yes'
