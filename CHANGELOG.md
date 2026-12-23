@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.4.0...v1.5.0) (2026-12-23)
+
+
+### Features
+
+* make the diff report readable and show CRD changes before approval ([#22](https://github.com/GlueOps/github-actions-captain-upgrade/issues/22)) ([1e60c2b](https://github.com/GlueOps/github-actions-captain-upgrade/commit/1e60c2b7c58b31e2c62468dd4c1ddfcaab7a366c))
+
 ## [1.4.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.3.0...v1.4.0) (2026-12-23)
 
 
