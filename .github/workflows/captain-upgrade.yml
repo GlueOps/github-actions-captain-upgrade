@@ -62,18 +62,18 @@ env:
       banner "VERSIONS: installed and pinned"
       mkdir -p "$tmp/pins/VERSIONS"
       cp VERSIONS/glueops.yaml "$tmp/pins/VERSIONS/"
-      captain-utils versions diff --captain-dir "$tmp/pins" >"$tmp/versions" 2>&1 || echo "::warning::could not compare the versions"
-      grep -v 'rows left out$' "$tmp/versions" || true
+      captain-utils versions diff --captain-dir "$tmp/pins" 2>&1 | grep -v 'rows left out$' ||
+        echo "::warning::could not compare the versions"
     }
 
     # What the diff can't show: release status, app sync and health, pods. Never fails the run.
     show_unhealthy() { # <name> <awk program that prints the rows with a problem> <command that lists them all>
       local name=$1 filter=$2 list="$tmp/$1" bad
       shift 2
-      "$@" >"$list" 2>&1 || { cat "$list"; echo "::warning::could not list the $name"; echo; return 0; }
+      "$@" >"$list" || { echo "::warning::could not list the $name"; echo; return 0; }
       bad=$(awk "$filter" "$list")
       if [ -n "$bad" ]; then printf 'UNHEALTHY %s:\n%s\n%s\n\n' "$name" "$(head -n 1 "$list")" "$bad"
-      else printf 'All %s %s are healthy\n\n' "$(($(wc -l <"$list") - 1))" "$name"; fi
+      else printf 'All %s %s are healthy\n\n' "$(tail -n +2 "$list" | wc -l)" "$name"; fi
     }
     show_problems() {
       banner "PROBLEMS: before any upgrade"
@@ -94,16 +94,18 @@ env:
     }
 
     print_diff() { # <file>: the list of objects that change, then the diff with a rule above each object
-      awk '
-        { object = /^[^ +-].* \(.*\) (has (been added|been removed|changed)|changed ownership)/ || /^diff -u -N / }
-        NR == FNR { if (object) names[++n] = $0; next }
-        FNR == 1 && n { print "\nOBJECTS THAT CHANGE: " n; for (i = 1; i <= n; i++) { sub(/^diff -u -N .* MERGED.*CustomResourceDefinition\.\./, "CustomResourceDefinition ", names[i]); print "  " names[i] } }
-        object { print "\n\n----------------------------------------------------------------------------------------------------" }
-        { print }' "$1" "$1"
+      local rule object='^([^ +-].* \(.*\) (has (been added|been removed|changed)|changed ownership)|diff -u -N )'
+      if grep -qE "$object" "$1"; then
+        printf '\nOBJECTS THAT CHANGE: %s\n' "$(grep -cE "$object" "$1")"
+        grep -E "$object" "$1" | sed -E 's/^diff -u -N .*CustomResourceDefinition\.\./CustomResourceDefinition /; s/^/  /'
+      fi
+      rule=$(printf -- '-%.0s' {1..100})
+      sed -E "/$object/s/^/\n\n$rule\n/" "$1"
     }
 
     show_crd_changes() { # crds check only counts them. Without --yes and a terminal, apply prints them and stops there.
       captain-utils crds apply --version "$(pin crds)" </dev/null >"$tmp/crds" 2>"$tmp/crds-err" || true
+      grep '^  migrate:' "$tmp/crds" || true # labels and annotations the apply drops, which the diff doesn't show
       sed -n '/^diff -u -N /,$p' "$tmp/crds" >"$tmp/diff"
       if [ -s "$tmp/diff" ]; then print_diff "$tmp/diff"; else cat "$tmp/crds-err"; echo "::warning::no line-by-line CRD changes to show"; fi
     }
@@ -129,7 +131,8 @@ env:
     report() { # stdout is the artifact; connection messages go to stderr, which only the run log has
       local rc=0
       echo "$CLUSTER: diff of $COMPONENT, $(date -u '+%F %T UTC')"
-      trap 'echo "Could not connect to the cluster: see the run log."' EXIT
+      exec 3>&1 # a failure inside connect exits with stdout still sent to stderr
+      trap 'echo "Could not connect to the cluster: see the run log." >&3' EXIT
       connect >&2
       trap - EXIT
       exec 2>&1
