@@ -1,4 +1,4 @@
-# Reusable workflow: diff or upgrade a captain's CRDs, Argo CD or platform chart to the versions pinned in
+# Reusable workflow: diff or upgrade a captain's CRDs, Argo CD, platform chart or (on EKS) Calico to the versions pinned in
 # VERSIONS/glueops.yaml. Called from each captain repo (see README.md); every upgrade waits for an approval.
 name: Captain upgrade
 
@@ -10,11 +10,11 @@ on:
         type: string
         default: diff
       component:
-        description: all, crds, argocd or platform (upgrade needs one component)
+        description: all, crds, argocd, platform or calico (upgrade needs one component; calico is aws-eks only)
         type: string
         default: all
       cluster-type:
-        description: gluekube (reached through AutoGlue and the bastion) or aws-eks (not supported yet)
+        description: gluekube (reached through AutoGlue and the bastion) or aws-eks (reached through the AWS hub account)
         type: string
         required: true
       autoglue-endpoint:
@@ -31,11 +31,14 @@ env:
   CLUSTER_TYPE: ${{ inputs.cluster-type }}
   CLUSTER: ${{ github.event.repository.name }}
   AUTOGLUE_ENDPOINT: ${{ inputs.autoglue-endpoint }}
+  # aws-eks: the role in the AWS hub account that this repo logs in to with GitHub OIDC. Nonprod captains share one, so they can
+  # be recreated freely; every other captain has its own in the production hub.
+  AWS_HUB_ROLE: ${{ github.repository_owner == 'development-captains' && 'arn:aws:iam::371824872543:role/github-oidc-development-captains' || format('arn:aws:iam::775752986630:role/github-oidc-{0}', github.event.repository.name) }}
   # Runs inside the slim codespaces container, from the captain repo root: eval "$LIB"; report, or connect; upgrade
   # tests/lib.sh runs it with stand-in binaries.
   LIB: |
     set -euo pipefail
-    declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
+    declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version [calico]=calico_helm_chart_version)
     tmp=$(mktemp -d)
     pin() { yq ".versions[] | select(.name == \"${PIN[$1]}\") | .version" VERSIONS/glueops.yaml; }
 
@@ -45,10 +48,37 @@ env:
       unset AUTOGLUE_API_KEY
       gluekube-ssh kubectl "$CLUSTER" --profile ci --org "${CLUSTER#*.}" --kubeconfig "$KUBECONFIG" --detach
     }
+    connect_eks() { # with the same hub and captain profiles as a local login; the login step made the hub's keys
+      local tf=terraform/kubernetes/main.tf region role external_id
+      captain() { yq -e -p hcl -oy ".module.captain.$1" "$tf"; }
+      if ! { region=$(captain region) && role=$(captain iam_role_to_assume) && external_id=$(captain iam_role_external_id); }; then
+        echo "::error::$tf needs region, iam_role_to_assume and iam_role_external_id (EKS module v0.57.0 or newer) in module \"captain\". Is this a gluekube captain?"
+        return 1
+      fi
+      export KUBECONFIG=/tmp/kubeconfig AWS_CONFIG_FILE="$tmp/aws"
+      cat >"$AWS_CONFIG_FILE" <<EOF
+    [profile hub]
+    aws_access_key_id = $AWS_ACCESS_KEY_ID
+    aws_secret_access_key = $AWS_SECRET_ACCESS_KEY
+    aws_session_token = $AWS_SESSION_TOKEN
+    region = $region
+    [profile captain]
+    source_profile = hub
+    role_arn = $role
+    external_id = $external_id
+    role_session_name = ${CLUSTER::64}
+    region = $region
+    EOF
+      unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN # they would override the captain profile
+      aws eks update-kubeconfig --name captain-cluster --profile captain || {
+        echo "::error::Logged in to the hub, but could not reach captain-cluster in $region as $role. If AWS denied it, check the role and external ID in $tf, and that the role trusts this hub. If there is no such cluster, check the region."
+        return 1
+      }
+    }
     connect() {
       case $CLUSTER_TYPE in
         gluekube) connect_gluekube ;;
-        aws-eks) echo "::error::cluster-type aws-eks is not supported yet"; return 1 ;;
+        aws-eks) connect_eks ;;
         *) echo "::error::Pick a cluster-type: gluekube or aws-eks (got '$CLUSTER_TYPE')"; return 1 ;;
       esac
     }
@@ -58,12 +88,24 @@ env:
       printf '\n\n%s\n  %s\n%s\n\n' "$rule" "$1" "$rule"
     }
 
+    show_target() { # every EKS cluster is named captain-cluster, so a main.tf copied from another captain connects to that one
+      local domain
+      echo "AWS role: $(aws sts get-caller-identity --profile captain --query Arn --output text)"
+      domain=$(helm get values glueops-platform -n glueops-core -o yaml | yq '.captain_domain // ""') || true
+      echo "Captain domain on the cluster: ${domain:-unknown (not read from the glueops-platform release)}"
+      [ "${domain:-$CLUSTER}" = "$CLUSTER" ] ||
+        echo "::error::WRONG CLUSTER? It belongs to $domain, not $CLUSTER. Check iam_role_to_assume in terraform/kubernetes/main.tf."
+    }
+
     show_versions() { # only the glueops.yaml pins: with the whole repo, the table adds EKS rows on every captain
       banner "VERSIONS: installed and pinned"
       mkdir -p "$tmp/pins/VERSIONS"
       cp VERSIONS/glueops.yaml "$tmp/pins/VERSIONS/"
       captain-utils versions diff --captain-dir "$tmp/pins" 2>&1 | grep -v 'rows left out$' ||
         echo "::warning::could not compare the versions"
+      # The table has Helm's version of Calico. The operator sets this one once every node runs it.
+      [ "$CLUSTER_TYPE" != aws-eks ] ||
+        echo "Calico version the nodes run: $(kubectl get installations.operator.tigera.io default -o jsonpath='{.status.calicoVersion}' || echo unknown)"
     }
 
     # What the diff can't show: release status, app sync and health, pods. Never fails the run.
@@ -82,10 +124,15 @@ env:
       # shellcheck disable=SC2016 # awk's fields, not the shell's
       show_unhealthy pods 'NR > 1 && $4 != "Completed" { split($3, ready, "/"); if (ready[1] != ready[2] || $4 != "Running") print }' \
         kubectl get pods -A
+      if [ "$CLUSTER_TYPE" = aws-eks ]; then
+        # shellcheck disable=SC2016
+        show_unhealthy "Calico components" 'NR > 1 && ($2 != "True" || $3 != "False" || $4 != "False")' kubectl get tigerastatus
+      fi
     }
     show_lists() {
       local name
-      for name in applications pods releases; do
+      for name in applications pods releases "Calico components"; do
+        [ -e "$tmp/$name" ] || continue # Calico only on EKS
         echo "::group::All $name"
         banner "ALL $name"
         cat "$tmp/$name"
@@ -110,15 +157,38 @@ env:
       if [ -s "$tmp/diff" ]; then print_diff "$tmp/diff"; else cat "$tmp/crds-err"; echo "::warning::no line-by-line CRD changes to show"; fi
     }
 
+    show_calico_diff() { # no diff command either: without --yes and a terminal, the upgrade prints it and stops there (exit 2)
+      local rc=0
+      captain-utils aws calico upgrade -o json </dev/null >"$tmp/calico" 2>"$tmp/calico-err" || rc=$?
+      case "$rc $(yq -p json -oy .changed "$tmp/calico")" in
+        "2 true")
+          echo "Not in this diff: the operator also updates Calico's CRDs and restarts calico-node on every node."
+          yq -p json -oy .diff "$tmp/calico" >"$tmp/diff"
+          print_diff "$tmp/diff"
+          ;;
+        "2 false") echo "helm diff: no changes for calico in tigera-operator" ;;
+        *) # it stopped before the diff, e.g. no calico release: --yes would then remove aws-node and do a first install
+          cat "$tmp/calico-err"
+          echo "::error::No Calico diff to approve: see the reason above. If there is no calico release yet, do the first install by hand."
+          return 1
+          ;;
+      esac
+    }
+
     show_diff() { # every component, even after one fails; fails at the end if any did
       local c rc failed="" comps=$COMPONENT
-      [ "$comps" != all ] || comps="crds argocd platform"
+      if [ "$comps" = all ]; then
+        comps="crds argocd platform"
+        [ "$CLUSTER_TYPE" != aws-eks ] || comps="calico $comps"
+      fi
       for c in $comps; do
         banner "DIFF: $c, to $(pin "$c")"
         rc=0
         if [ "$c" = crds ]; then
           captain-utils crds check --version "$(pin crds)" || rc=$?
           [ "$rc" != 1 ] || { rc=0; show_crd_changes; } # 1 = drift, which is a result, not a failure
+        elif [ "$c" = calico ]; then
+          show_calico_diff || rc=$?
         else
           captain-utils "$c" diff --version "$(pin "$c")" >"$tmp/diff" || rc=$?
           print_diff "$tmp/diff"
@@ -132,10 +202,15 @@ env:
       local rc=0
       echo "$CLUSTER: diff of $COMPONENT, $(date -u '+%F %T UTC')"
       exec 3>&1 # a failure inside connect exits with stdout still sent to stderr
+      if [ "$COMPONENT" = calico ] && [ "$CLUSTER_TYPE" != aws-eks ]; then
+        echo "::error::calico is only for aws-eks, and this run is $CLUSTER_TYPE. Nothing was changed."
+        return 1
+      fi
       trap 'echo "Could not connect to the cluster: see the run log." >&3' EXIT
       connect >&2
       trap - EXIT
       exec 2>&1
+      [ "$CLUSTER_TYPE" != aws-eks ] || show_target
       show_versions
       show_problems
       show_diff || rc=$?
@@ -147,11 +222,13 @@ env:
     # locked in pending-upgrade.
     upgrade() {
       if [ "$COMPONENT" = crds ]; then exec captain-utils crds apply --version "$(pin crds)" --yes; fi
+      if [ "$COMPONENT" = calico ]; then exec captain-utils aws calico upgrade --yes; fi # it reads the pin itself
       exec captain-utils "$COMPONENT" upgrade --version "$(pin "$COMPONENT")" --yes
     }
   RUN: >-
     docker run --rm --init --entrypoint bash -e HOME=/home/vscode
     -e LIB -e COMPONENT -e CLUSTER_TYPE -e CLUSTER -e AUTOGLUE_ENDPOINT -e AUTOGLUE_API_KEY
+    -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN
     -v ${{ github.workspace }}:/repo -w /repo
 
 jobs:
@@ -160,6 +237,7 @@ jobs:
     permissions:
       contents: read
       issues: write # the approval issue
+      id-token: write # the AWS login of aws-eks
     concurrency:
       group: captain-upgrade-${{ inputs.mode }}
     defaults:
@@ -181,9 +259,25 @@ jobs:
             exit 1
           }
 
+      # Outputs only: by default the action exports the keys to every later step.
+      - name: Log in to the AWS hub
+        id: aws
+        if: inputs.cluster-type == 'aws-eks'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ env.AWS_HUB_ROLE }}
+          role-session-name: captain-upgrade-${{ github.run_id }}
+          aws-region: us-west-2 # only for this login; the cluster's region comes from main.tf
+          output-credentials: true
+          output-env-credentials: false
+          retry-max-attempts: 3
+
       - name: Diff
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+          AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
         run: | # single quotes: LIB expands inside the container
           out="$RUNNER_TEMP/captain-diff.txt" rc=0
           # shellcheck disable=SC2016
@@ -219,15 +313,40 @@ jobs:
             (run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
           timeout-minutes: 15
 
+      # The approval wait uses up the first login's hour: the upgrade gets a full one.
+      - name: Log in to the AWS hub again
+        id: aws-upgrade
+        if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved' && inputs.cluster-type == 'aws-eks'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ env.AWS_HUB_ROLE }}
+          role-session-name: captain-upgrade-${{ github.run_id }}
+          aws-region: us-west-2
+          output-credentials: true
+          output-env-credentials: false
+          retry-max-attempts: 3
+
       - name: Upgrade
         id: upgrade
         if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved'
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+          AWS_ACCESS_KEY_ID: ${{ steps.aws-upgrade.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws-upgrade.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws-upgrade.outputs.aws-session-token }}
         run: |
+          # The trap: without it, a cancel while connecting is lost and the upgrade still starts. exec clears it.
           # shellcheck disable=SC2016
-          exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'
+          exec $RUN "$IMAGE" -c 'eval "$LIB"; trap "exit 130" INT; connect; upgrade'
+
+      - name: Say how to tell that Calico is done
+        if: inputs.component == 'calico' && steps.upgrade.outcome == 'success'
+        run: echo "::notice title=Calico is still rolling out::Helm is done. If the diff had changes, the operator now restarts calico-node on every node. It is finished when a new diff shows the pinned version as the one the nodes run, and all Calico components as healthy. Don't upgrade anything else before that."
 
       - name: Say what to do after a failed or cancelled upgrade
         if: always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')
         run: echo "::error title=The upgrade did not finish::The $COMPONENT upgrade may be half-applied. Fix the cause if it failed, then run the same upgrade again, even if its diff shows no changes. If that fails with 'another operation is in progress', see What to know in the README of GlueOps/github-actions-captain-upgrade."
+
+      - name: Say why the AWS login can fail
+        if: failure() && (steps.aws.outcome == 'failure' || steps.aws-upgrade.outcome == 'failure')
+        run: echo "::error title=Could not log in to the AWS hub::$AWS_HUB_ROLE refused this run from branch '$GITHUB_REF_NAME'. Start it from main. If it is on main, check that the role exists and that its trust policy allows this repository."

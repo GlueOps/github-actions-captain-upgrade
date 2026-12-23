@@ -1,7 +1,7 @@
 # AGENTS.md
 
 A reusable GitHub Actions workflow (`on: workflow_call`) that diffs or upgrades a GlueOps captain's CRDs,
-Argo CD and platform chart with `captain-utils`, connecting with `gluekube-ssh`, both from the slim
+Argo CD, platform chart and (on EKS) Calico with `captain-utils`, connecting with `gluekube-ssh` or the AWS CLI, all from the slim
 codespaces image (`<codespace_version>-slim`) of the version the captain pins. multy writes the caller into each captain repo. README.md has the caller and the inputs.
 
 ## Repo map
@@ -43,8 +43,8 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
 - Full diffs go to the run log, as when running locally, and to a `captain-diff.txt` artifact on every run. The
   approval issue only links to the artifact and the run (issues are emailed).
 - No validation of its own: the CLIs report a missing key, endpoint or an unknown component. Nothing blocks an
-  upgrade: not CRD drift, a missing release, re-runs or the branch. No rollout wait: green means Helm applied it.
-- The report uses the CLIs' own output, not their JSON. Problems come first, but the full lists stay, at the end: they
+  upgrade: not CRD drift, a missing release (except Calico's), re-runs or the branch. No rollout wait: green means Helm applied it.
+- The report uses the CLIs' own output, not their JSON (Calico's diff is the exception, see below). Problems come first, but the full lists stay, at the end: they
   prove the check ran and allow comparing runs. Reading the state only warns and never fails the run.
 - `versions diff` gets only `VERSIONS/glueops.yaml`: with the whole captain repo it adds EKS rows on every cluster type.
 - `crds check` only counts changes, so on drift the diff also runs `crds apply` without `--yes`: with no terminal it
@@ -63,7 +63,17 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
 - `cluster-type` is `gluekube` or `aws-eks`; `connect` rejects anything else (`workflow_call` has no choice type). The
   example caller asks for it in the run form with no default: a choice always shows an option, so the first one is a
   `choose-one` placeholder that fails the run. Picking the wrong type fails at connect, before any approval or upgrade.
-  `aws-eks` fails with "not supported yet" until its connection (`aws eks update-kubeconfig`, AWS credentials) is built.
+- `aws-eks` logs in with aws-actions/configure-aws-credentials, outputs only: exported keys would reach every
+  later step. In the cluster container, keys in the environment would override the profile kubectl uses, so `connect_eks` unsets them. It logs in again after the approval, for a full hour.
+- The approval container could get AWS access: the job has `id-token: write`, and step outputs stay in runner files it can read. Accepted for nonprod: the
+  image is GlueOps' own, pinned by digest. For production, move the approval to its own job.
+- The hub roles are hardcoded, not an input or a variable: nothing to set per org or repo. The hub account IDs are already public
+  (GlueOps/aws-customer-access, the EKS module's tests).
+- `calico` is `aws-eks` only. `captain-utils` has no diff for it, so the diff runs `aws calico upgrade` without `--yes`, which always ends
+  in exit 2. Only its JSON tells a diff (`changed` true or false) from a stop before it (`null`). `null` fails the diff on purpose: with
+  no `calico` release, the upgrade would remove `aws-node` first, and a failed install would leave the cluster without a network.
+- An EKS cluster whose captain domain isn't the repo's is reported (`WRONG CLUSTER?`), not blocked, like everything else.
+- The branch isn't checked here: the hub role's trust policy only accepts `main`, and the failed login's message says so.
 - Release-please follows the GlueOps/skills `release-please` templates. Its App token asks only for contents and
   pull-requests write: the `public-release-please` App is installed with exactly those, and asking for more (e.g.
   issues) fails the token step with a 422.
