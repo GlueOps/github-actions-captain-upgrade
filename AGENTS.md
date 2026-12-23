@@ -44,8 +44,11 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
   approval issue only links to the artifact and the run (issues are emailed).
 - No validation of its own: the CLIs report a missing key, endpoint or an unknown component. Nothing blocks an
   upgrade: not CRD drift, a missing release, re-runs or the branch. No rollout wait: green means Helm applied it.
-- `show_state` (before every diff, not after an upgrade) only shows releases, apps and core pods: it warns and
-  never fails the run.
+- The report uses the CLIs' own output, not their JSON. Problems come first, but the full lists stay, at the end: they
+  prove the check ran and allow comparing runs. Reading the state only warns and never fails the run.
+- `versions diff` gets only `VERSIONS/glueops.yaml`: with the whole captain repo it adds EKS rows on every cluster type.
+- `crds check` only counts changes, so on drift the diff also runs `crds apply` without `--yes`: with no terminal it
+  prints the changes and stops before applying (exit 2). `tests/e2e.sh` proves it applies nothing.
 - `show_diff` checks every chosen component even after one fails, then fails. `crds check` exit 1 is drift, not a
   failure.
 - Pins are matched with `==`: YAML itself drops the trailing space multy writes after one pin name (unquoted scalar);

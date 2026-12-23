@@ -22,7 +22,8 @@ versions:
     version: v0.1.8
 EOF
 
-# Stand-ins: log every call; exit codes come from STUB_<sub>_<cmd> (e.g. STUB_crds_check=1).
+# Stand-ins: log every call; exit codes come from STUB_<sub>_<cmd> (e.g. STUB_crds_check=1), stdout from OUT_...,
+# stderr from ERR_....
 for b in gluekube-ssh captain-utils helm kubectl docker; do
   cat >"$work/bin/$b" <<'EOF'
 #!/usr/bin/env bash
@@ -30,6 +31,8 @@ name=$(basename "$0")
 stdin=""; [ -t 0 ] || stdin=$(cat)
 echo "$name $* | stdin=${stdin:+set} key_env=${AUTOGLUE_API_KEY:+set}" >>"$CALLS"
 var=STUB_$(printf %s "${1}_${2:-}" | tr -c "A-Za-z0-9_" _)
+err=ERR_${var#STUB_}; [ -z "${!err:-}" ] || echo "${!err}" >&2
+out=OUT_${var#STUB_}; [ -z "${!out:-}" ] || printf '%b\n' "${!out}"
 exit "${!var:-0}"
 EOF
   chmod +x "$work/bin/$b"
@@ -76,21 +79,59 @@ expect "it lists the options" "Pick a cluster-type: gluekube or aws-eks \\(got '
 run "the example's placeholder fails" 1 CLUSTER_TYPE=choose-one -- 'connect'
 expect "it asks for a pick" "Pick a cluster-type: gluekube or aws-eks \\(got 'choose-one'\\)" "$work/out"
 
-run "state lists releases, apps and core pods" 0 -- 'show_state'
+run "problems: everything is healthy" 0 \
+  OUT_list__A='NAME\tNAMESPACE\tREVISION\tUPDATED\tSTATUS\tCHART\nargocd\tglueops-core\t1\tnow\tdeployed\targo-cd' \
+  OUT_get_applications_argoproj_io='NAMESPACE  NAME  SYNC STATUS  HEALTH STATUS\nglueops-core  a  Synced  Healthy' \
+  OUT_get_pods='NAMESPACE  NAME  READY  STATUS\nx  up  1/1  Running\nx  job  0/1  Completed' -- 'show_problems; show_lists'
 expect "helm list -A --all (pending releases too)" '^helm list -A --all '
 expect "the Argo CD applications" '^kubectl get applications.argoproj.io -A '
-expect "the glueops-core pods" '^kubectl get pods -n glueops-core '
-run "state never fails the run" 0 STUB_list__A=1 STUB_get_applications_argoproj_io=1 STUB_get_pods=1 -- 'show_state'
-expect "it warns instead" '::warning::could not list the Argo CD applications' "$work/out"
-check_diff_step() { yq '.jobs.captain-upgrade.steps[] | select(.name == "Diff") | .run' "$root/.github/workflows/captain-upgrade.yml" | grep -q 'connect; show_state; show_diff'; }
-if check_diff_step; then echo "ok   the Diff step shows the state before the diff"; else echo "FAIL the Diff step does not run show_state before show_diff"; fails=$((fails + 1)); fi
+expect "pods in every namespace" '^kubectl get pods -A '
+expect "it says how many were checked" '^All 2 pods are healthy$' "$work/out"
+refute "and flags nothing" 'UNHEALTHY' "$work/out"
+expect "the full lists follow" '^x  job  0/1  Completed$' "$work/out"
+run "problems: only the unhealthy rows" 0 \
+  OUT_list__A='NAME\tNAMESPACE\tREVISION\tUPDATED\tSTATUS\tCHART\nok\tx\t1\tnow\tdeployed\tc\nstuck\tx\t2\tnow\tpending-upgrade\tc' \
+  OUT_get_applications_argoproj_io='NAMESPACE  NAME  SYNC STATUS  HEALTH STATUS\nx  good-app  Synced  Healthy\nx  bad-app  OutOfSync  Healthy\nx  slow-app  Synced  Progressing' \
+  OUT_get_pods='NAMESPACE  NAME  READY  STATUS\nx  good-pod  1/1  Running\nx  unready-pod  0/1  Running\nx  crash-pod  0/1  CrashLoopBackOff\nx  ending-pod  1/1  Terminating' ERR_get_pods='E1223 memcache.go: noise' -- 'show_problems'
+for n in 'stuck.*pending-upgrade' bad-app slow-app unready-pod crash-pod ending-pod; do expect "flags $n" "$n" "$work/out"; done
+refute "leaves the healthy rows out" 'good-|^ok' "$work/out"
+refute "kubectl's own messages don't shift the header" '^NAMESPACE' <(grep -A2 '^UNHEALTHY pods' "$work/out" | tail -1)
+run "state never fails the run" 0 STUB_list__A=1 STUB_get_applications_argoproj_io=1 STUB_get_pods=1 STUB_versions_diff=1 -- 'show_versions; show_problems; show_lists'
+expect "it warns instead" '::warning::could not list the applications' "$work/out"
+refute "a failed read is not called healthy" 'are healthy' "$work/out"
+
+run "report" 0 -- 'report 2>/dev/null'
+expect "versions, problems, diffs, then the lists" '^VERSIONS PROBLEMS DIFF DIFF DIFF ALL ALL ALL $' <(sed -nE 's/^  (VERSIONS|PROBLEMS|DIFF|ALL)[: ].*/\1/p' "$work/out" | tr '\n' ' '; echo)
+refute "a good connection is not reported as failed" 'Could not connect' "$work/out"
+run "report: a failed diff still shows the rest, then fails" 1 STUB_argocd_diff=1 ERR_argocd_diff='the reason' -- 'report 2>/dev/null'
+expect "the artifact has the reason" '^the reason$' "$work/out"
+expect "the lists are there" '^  ALL releases$' "$work/out"
+run "report: a failed connection stops it" 3 STUB_profile_add=3 -- 'report 2>/dev/null'
+expect "the artifact says so" '^Could not connect to the cluster' "$work/out"
+refute "nothing else ran" 'captain-utils|kubectl get'
 
 run "diff all in sync" 0 -- 'show_diff'
 expect "crds checked" '^captain-utils crds check --version v0.1.8'
 expect "argocd diffed" '^captain-utils argocd diff --version 10.2.2'
 expect "platform diffed" '^captain-utils platform diff --version v0.86.0'
 
-run "diff all, CRD drift is a result" 0 STUB_crds_check=1 -- 'show_diff'
+refute "in sync: no crds apply" 'crds apply'
+
+run "diff all, CRD drift is a result" 0 STUB_crds_check=1 STUB_crds_apply=2 \
+  OUT_crds_apply='  1 new, 0 changed\n  migrate: labels are DROPPED\ndiff -u -N LIVE/v1.CustomResourceDefinition..foos.example.com MERGED/v1.CustomResourceDefinition..foos.example.com\n+spec: new' -- 'show_diff'
+expect "the CRD changes come from apply without --yes" '^captain-utils crds apply --version v0.1.8 \|'
+refute "a diff never says yes" '--yes'
+expect "it keeps the warning about what the diff leaves out" '^  migrate: labels are DROPPED$' "$work/out"
+expect "it names the CRD" '^  CustomResourceDefinition foos.example.com$' "$work/out"
+expect "and shows its changes" '^\+spec: new$' "$work/out"
+run "CRD drift without changes to show" 0 COMPONENT=crds STUB_crds_check=1 STUB_crds_apply=1 -- 'show_diff'
+expect "it says so" '::warning::no line-by-line CRD changes' "$work/out"
+
+run "objects are listed, then spaced out" 0 COMPONENT=argocd \
+  OUT_argocd_diff='ns, a, ConfigMap (v1) has changed:\n  x (y) has changed: no\n- i: 1\n+ i: 2\nns, b, ConfigMap (v1) has been removed:\n- i: 1' -- 'show_diff'
+expect "only object headers are listed" '^OBJECTS THAT CHANGE: 2$' "$work/out"
+expect "a blank line and a rule before each object" '^2$' <(grep -A1 -E '^-{100}$' "$work/out" | grep -c '^ns, ')
+expect "the diff is complete" '^\+ i: 2$' "$work/out"
 
 run "diff all goes on past a failure, then fails" 1 STUB_crds_check=1 STUB_argocd_diff=2 -- 'show_diff'
 expect "platform still diffed after argocd failed" '^captain-utils platform diff'
@@ -137,6 +178,8 @@ check "the key reaches only the Diff and Upgrade steps" \
 check "the key appears nowhere outside those steps" \
   "(del(.jobs.captain-upgrade.steps) | tostring | test(\"secrets\\\\.autoglue-api-key\") | not)"
 check "steps run with pipefail (shell: bash)" ".jobs.captain-upgrade.defaults.run.shell == \"bash\" and ([$steps | select(has(\"shell\"))] | length == 0)"
+check "a failed or cancelled upgrade says what to do" "$steps | select(.name == \"Say what to do*\") | .if == \"always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')\""
+check "the Diff step runs the report" "$steps | select(.name == \"Diff\") | .run | contains(\"; report'\")"
 check "Upgrade execs docker" "$steps | select(.name == \"Upgrade\") | .run | contains(\"exec \$RUN \")"
 job_perms=$(yq -o json -I0 '.jobs.captain-upgrade.permissions' "$wf")
 ct=$(yq -o json -I0 '.on.workflow_dispatch.inputs.cluster-type | {"options": .options, "default": .default}' "$root/examples/captain-upgrade.yml")
