@@ -195,6 +195,9 @@ expect "and the diff" '^\+ image: new$' "$work/out"
 expect "and what the diff leaves out" '^Not in this diff: the operator' "$work/out"
 run "no calico release: nothing to approve" 1 COMPONENT=calico CLUSTER_TYPE=aws-eks STUB_aws_calico=2 OUT_aws_calico='{"changed": null}' -- 'show_diff'
 expect "it says to install by hand" '::error::No Calico diff to approve' "$work/out"
+run "the running calico version" 0 CLUSTER_TYPE=aws-eks OUT_get_installations_operator_tigera_io=v3.31.4 -- 'show_versions'
+expect "it is read from the operator" '^Calico version the nodes run: v3.31.4$' "$work/out"
+expect "from its status" "^kubectl get installations.operator.tigera.io default -o jsonpath=\{.status.calicoVersion\}"
 run "a failed calico diff" 1 COMPONENT=calico CLUSTER_TYPE=aws-eks STUB_aws_calico=1 OUT_aws_calico='{"changed": null}' ERR_aws_calico='the reason' -- 'show_diff'
 expect "it shows the reason" '^the reason$' "$work/out"
 run "calico on gluekube" 1 COMPONENT=calico -- 'report 2>/dev/null'
@@ -206,6 +209,7 @@ expect "with its row" '^calico  True  True' "$work/out"
 refute "not the healthy one" '^ippools' "$work/out"
 run "upgrade calico" 0 COMPONENT=calico CLUSTER_TYPE=aws-eks -- 'upgrade; echo after-upgrade'
 expect "it says yes" '^captain-utils aws calico upgrade --yes \|'
+refute "calico is exec'd: no chart upgrade after it" '^captain-utils calico upgrade'
 refute "calico is exec'd: nothing runs after it" 'after-upgrade' "$work/out"
 
 run "upgrade crds" 0 COMPONENT=crds -- 'upgrade; echo after-upgrade'

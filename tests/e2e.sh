@@ -192,7 +192,8 @@ expect_out 'No Calico diff to approve'
 k get ds aws-node -n kube-system >/dev/null || fail "the diff removed aws-node"
 
 log "calico: a diff changes nothing, the upgrade applies it"
-docker run --rm --network kind -v "$work/kubeconfig:/kube/config:ro" -v "$work/captain:/repo:ro" -e KUBECONFIG=/kube/config --entrypoint helm "$IMAGE" \
+docker run --rm --network kind -v "$work/kubeconfig:/kube/config:ro" -v "$work/captain:/repo:ro" -e KUBECONFIG=/kube/config \
+  -e HELM_REPOSITORY_CONFIG=/tmp/none --entrypoint helm "$IMAGE" \
   install calico tigera-operator --repo https://docs.tigera.io/calico/charts --version v3.31.4 -n tigera-operator --create-namespace -f /repo/calico.yaml >/dev/null
 calico_revisions() { k get secret -n tigera-operator -l owner=helm,name=calico --no-headers | wc -l; }
 run_step Diff calico 0

@@ -1,4 +1,4 @@
-# Reusable workflow: diff or upgrade a captain's CRDs, Argo CD or platform chart to the versions pinned in
+# Reusable workflow: diff or upgrade a captain's CRDs, Argo CD, platform chart or (on EKS) Calico to the versions pinned in
 # VERSIONS/glueops.yaml. Called from each captain repo (see README.md); every upgrade waits for an approval.
 name: Captain upgrade
 
@@ -169,7 +169,7 @@ env:
         "2 false") echo "helm diff: no changes for calico in tigera-operator" ;;
         *) # it stopped before the diff, e.g. no calico release: --yes would then remove aws-node and do a first install
           cat "$tmp/calico-err"
-          echo "::error::No Calico diff to approve. This only upgrades an existing calico release: do a first install by hand."
+          echo "::error::No Calico diff to approve: see the reason above. If there is no calico release yet, do the first install by hand."
           return 1
           ;;
       esac
@@ -341,7 +341,7 @@ jobs:
 
       - name: Say how to tell that Calico is done
         if: inputs.component == 'calico' && steps.upgrade.outcome == 'success'
-        run: echo "::notice title=Calico is still rolling out::Helm is done, and the operator now restarts calico-node on every node. It is finished when a new diff shows the pinned version as the one the nodes run, and all Calico components as healthy. Don't upgrade anything else before that."
+        run: echo "::notice title=Calico is still rolling out::Helm is done. If the diff had changes, the operator now restarts calico-node on every node. It is finished when a new diff shows the pinned version as the one the nodes run, and all Calico components as healthy. Don't upgrade anything else before that."
 
       - name: Say what to do after a failed or cancelled upgrade
         if: always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')

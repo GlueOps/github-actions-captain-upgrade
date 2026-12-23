@@ -1,7 +1,7 @@
 # github-actions-captain-upgrade
 
-A reusable GitHub Actions workflow that diffs or upgrades a GlueOps captain's platform CRDs, Argo CD and
-platform Helm chart to the versions pinned in the captain repo's `VERSIONS/glueops.yaml`. Every upgrade
+A reusable GitHub Actions workflow that diffs or upgrades a GlueOps captain's platform CRDs, Argo CD,
+platform Helm chart and (on EKS) Calico to the versions pinned in the captain repo's `VERSIONS/glueops.yaml`. Every upgrade
 waits for an approval in an issue.
 
 It runs `captain-utils`, `gluekube-ssh` and the AWS CLI from the slim codespaces image (`<codespace_version>-slim`) of the version the captain
@@ -28,7 +28,7 @@ Every run, in both modes, writes the same report to the run log and to its `capt
    `Synced` and `Healthy`, pods in any namespace that aren't ready, and on EKS, unhealthy Calico components. They were there before any upgrade. If one of
    these can't be read, the run warns and goes on.
 3. **Diffs**: for each component, the objects that change, then the full diff.
-4. **Lists**: all applications, pods and releases.
+4. **Lists**: all applications, pods and releases, and on EKS, the Calico components.
 
 ## Inputs
 
@@ -71,7 +71,8 @@ On EKS, Calico is the cluster's network. Upgrade it first, and let it finish bef
 - **It is finished** when a new diff shows the pinned version under "Calico version the nodes run" and all Calico components healthy.
 - **A cancel doesn't stop a rollout** once the operator has the new version.
 - **To go back,** pin the previous versions (`calico_helm_chart_version`, and the operator and calicoctl versions in `calico.yaml`)
-  and upgrade again. Never `helm uninstall` it: that removes the cluster's network.
+  and upgrade again. That is fine within a minor version; for another minor, read Calico's upgrade notes before you upgrade, because
+  some can't be undone. Never `helm uninstall` it: that removes the cluster's network.
 - **First installs are done by hand.** With no `calico` release the diff fails, so there is nothing to approve: the install
   removes `aws-node` first.
 
@@ -80,7 +81,7 @@ On EKS, Calico is the cluster's network. Upgrade it first, and let it finish bef
 - **Full diffs are in the run log** and in the `captain-diff.txt` artifact. They can
   contain credentials from the Helm values, so keep captain repos private and their log and artifact retention
   short. The approval issue only links to the artifact and the run.
-- **Nothing is checked first.** CRD drift, a missing release (Helm installs it), the branch the run started
+- **Nothing is checked first.** CRD drift, a missing release (Helm installs it, except Calico's), the branch the run started
   from and re-runs don't stop an upgrade. The approval is the check: read the diff before approving.
 - **Green means Helm applied the manifests.** Nothing waits for pods; check Argo CD afterwards.
 - **Nothing is rolled back.** If an upgrade fails or is cancelled, Helm records the release as `failed`; fix
