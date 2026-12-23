@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.3.0...v1.4.0) (2026-12-23)
+
+
+### Features
+
+* run the slim codespaces image ([#20](https://github.com/GlueOps/github-actions-captain-upgrade/issues/20)) ([f4068f1](https://github.com/GlueOps/github-actions-captain-upgrade/commit/f4068f1259ea71af381acaf1a12459625aa97c46))
+
 ## [1.3.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.2.0...v1.3.0) (2026-12-22)
 
 
