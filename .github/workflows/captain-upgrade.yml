@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       aws-hub-role-arn:
-        description: "aws-eks: the role in the AWS hub account that this repo logs in to with GitHub OIDC"
+        description: "aws-eks: the role in the AWS hub account that this repo logs in to with GitHub OIDC; {0} becomes the repo name"
         type: string
         default: ""
     secrets:
@@ -230,7 +230,7 @@ jobs:
         if: inputs.cluster-type == 'aws-eks'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ inputs.aws-hub-role-arn }}
+          role-to-assume: ${{ format(inputs.aws-hub-role-arn, github.event.repository.name) }}
           role-session-name: captain-upgrade-${{ github.run_id }}
           aws-region: us-west-2 # only for this login; the cluster's region comes from main.tf
           output-credentials: true
@@ -284,7 +284,7 @@ jobs:
         if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved' && inputs.cluster-type == 'aws-eks'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ inputs.aws-hub-role-arn }}
+          role-to-assume: ${{ format(inputs.aws-hub-role-arn, github.event.repository.name) }}
           role-session-name: captain-upgrade-${{ github.run_id }}
           aws-region: us-west-2
           output-credentials: true
@@ -311,5 +311,5 @@ jobs:
       - name: Say why the AWS login can fail
         if: failure() && (steps.aws.outcome == 'failure' || steps.aws-upgrade.outcome == 'failure')
         env:
-          HUB_ROLE: ${{ inputs.aws-hub-role-arn }}
+          HUB_ROLE: ${{ format(inputs.aws-hub-role-arn, github.event.repository.name) }}
         run: echo "::error title=Could not log in to the AWS hub::Role '$HUB_ROLE', branch '$GITHUB_REF_NAME'. If the role is empty, set the Actions variable AWS_HUB_ROLE_ARN on the organization. Otherwise the role refused this run. Start it from main, and check that the role's trust policy allows this repository."

@@ -38,7 +38,7 @@ Every run, in both modes, writes the same report to the run log and to its `capt
 | `component` | `all` (default), `crds`, `argocd` or `platform`. `upgrade` needs one component. |
 | `cluster-type` | How the workflow connects: `gluekube` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) or `aws-eks` (EKS clusters, reached through the AWS hub account). Any other value fails. The example caller asks for it in the run form, with no default: its first option, `choose-one`, fails the run. |
 | `autoglue-endpoint` | `gluekube`: the AutoGlue API URL, `https://<host>/api/v1` |
-| `aws-hub-role-arn` | `aws-eks`: the role in the AWS hub account that the captain repo logs in to with GitHub OIDC |
+| `aws-hub-role-arn` | `aws-eks`: the role in the AWS hub account that the captain repo logs in to with GitHub OIDC. `{0}` in it becomes the captain repo's name, so one org-wide value can point each repo at its own role. |
 | `autoglue-api-key` (secret) | `gluekube`: an AutoGlue API key that can see the cluster's organization |
 
 The cluster is the captain repo's name (for example `nonprod.example.com`); its AutoGlue organization is
