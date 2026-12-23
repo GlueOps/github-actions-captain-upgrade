@@ -220,7 +220,7 @@ check "the AWS logins export nothing to other steps" \
   "[$steps | select(.uses // \"\" | test(\"configure-aws-credentials\")) | .with | (.[\"output-env-credentials\"] == false and .[\"output-credentials\"] == true)] | (length == 2 and all)"
 check "each step gets only the AWS keys of its own login" \
   "([$steps | select(tostring | test(\"steps\\\\.aws\\\\.outputs\")) | .name] | join(\",\")) == \"Diff\" and ([$steps | select(tostring | test(\"steps\\\\.aws-upgrade\\\\.outputs\")) | .name] | join(\",\")) == \"Upgrade\""
-check "both AWS logins put the repo name in the hub role" "[$steps | select(.uses // \"\" | test(\"configure-aws-credentials\")) | .with[\"role-to-assume\"] == \"\${{ format(inputs.aws-hub-role-arn, github.event.repository.name) }}\"] | (length == 2 and all)"
+check "both AWS logins use the picked hub role" "[$steps | select(.uses // \"\" | test(\"configure-aws-credentials\")) | .with[\"role-to-assume\"] == \"\${{ env.AWS_HUB_ROLE }}\"] | (length == 2 and all)"
 check "only aws-eks logs in to AWS" "$steps | select(.id == \"aws\") | .if == \"inputs.cluster-type == 'aws-eks'\""
 check "the second AWS login needs an approval and aws-eks" "$steps | select(.id == \"aws-upgrade\") | .if == \"inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved' && inputs.cluster-type == 'aws-eks'\""
 check "a cancel while connecting stops the upgrade" "$steps | select(.name == \"Upgrade\") | .run | contains(\"trap \\\"exit 130\\\" INT; connect; upgrade'\")"

@@ -38,7 +38,6 @@ Every run, in both modes, writes the same report to the run log and to its `capt
 | `component` | `all` (default), `crds`, `argocd` or `platform`. `upgrade` needs one component. |
 | `cluster-type` | How the workflow connects: `gluekube` (GlueKube clusters, reached with `gluekube-ssh` through AutoGlue and the bastion) or `aws-eks` (EKS clusters, reached through the AWS hub account). Any other value fails. The example caller asks for it in the run form, with no default: its first option, `choose-one`, fails the run. |
 | `autoglue-endpoint` | `gluekube`: the AutoGlue API URL, `https://<host>/api/v1` |
-| `aws-hub-role-arn` | `aws-eks`: the role in the AWS hub account that the captain repo logs in to with GitHub OIDC. `{0}` in it becomes the captain repo's name, so one org-wide value can point each repo at its own role. |
 | `autoglue-api-key` (secret) | `gluekube`: an AutoGlue API key that can see the cluster's organization |
 
 The cluster is the captain repo's name (for example `nonprod.example.com`); its AutoGlue organization is
@@ -49,8 +48,9 @@ that name without the first label (`example.com`).
 The run uses the same two hops as a local login: into the hub account (with GitHub OIDC instead of SSO), then into the cluster's
 own role, with its external ID. It needs:
 
-- `aws-hub-role-arn`: the caller reads it from the `AWS_HUB_ROLE_ARN` Actions variable, set on the captain organization (or on a
-  repo, which wins). The hub role trusts the captain repos on `main`, so start the run from `main`.
+- A role in the hub account that trusts the repo on `main`, so start the run from `main`. The workflow picks it by GitHub
+  organization: `development-captains` repos share `github-oidc-development-captains` in the nonprod hub, and every other captain
+  uses its own `github-oidc-<repo name>` in the production hub.
 - `terraform/kubernetes/main.tf` with literal `region`, `iam_role_to_assume` and `iam_role_external_id` values in
   `module "captain"` (terraform-module-cloud-aws-kubernetes-cluster v0.57.0 or newer). The cluster is always `captain-cluster`.
 - `id-token: write` in the caller's permissions. A caller without it can't start any run, GlueKube ones included.

@@ -21,10 +21,6 @@ on:
         description: "gluekube: the AutoGlue API URL, https://<host>/api/v1"
         type: string
         default: ""
-      aws-hub-role-arn:
-        description: "aws-eks: the role in the AWS hub account that this repo logs in to with GitHub OIDC; {0} becomes the repo name"
-        type: string
-        default: ""
     secrets:
       autoglue-api-key:
         description: "gluekube: an AutoGlue API key that can see the cluster's organization"
@@ -35,6 +31,9 @@ env:
   CLUSTER_TYPE: ${{ inputs.cluster-type }}
   CLUSTER: ${{ github.event.repository.name }}
   AUTOGLUE_ENDPOINT: ${{ inputs.autoglue-endpoint }}
+  # aws-eks: the role in the AWS hub account that this repo logs in to with GitHub OIDC. Nonprod captains share one, so they can
+  # be recreated freely; every other captain has its own in the production hub.
+  AWS_HUB_ROLE: ${{ github.repository_owner == 'development-captains' && 'arn:aws:iam::371824872543:role/github-oidc-development-captains' || format('arn:aws:iam::775752986630:role/github-oidc-{0}', github.event.repository.name) }}
   # Runs inside the slim codespaces container, from the captain repo root: eval "$LIB"; report, or connect; upgrade
   # tests/lib.sh runs it with stand-in binaries.
   LIB: |
@@ -230,7 +229,7 @@ jobs:
         if: inputs.cluster-type == 'aws-eks'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ format(inputs.aws-hub-role-arn, github.event.repository.name) }}
+          role-to-assume: ${{ env.AWS_HUB_ROLE }}
           role-session-name: captain-upgrade-${{ github.run_id }}
           aws-region: us-west-2 # only for this login; the cluster's region comes from main.tf
           output-credentials: true
@@ -284,7 +283,7 @@ jobs:
         if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved' && inputs.cluster-type == 'aws-eks'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ format(inputs.aws-hub-role-arn, github.event.repository.name) }}
+          role-to-assume: ${{ env.AWS_HUB_ROLE }}
           role-session-name: captain-upgrade-${{ github.run_id }}
           aws-region: us-west-2
           output-credentials: true
@@ -310,6 +309,4 @@ jobs:
 
       - name: Say why the AWS login can fail
         if: failure() && (steps.aws.outcome == 'failure' || steps.aws-upgrade.outcome == 'failure')
-        env:
-          HUB_ROLE: ${{ format(inputs.aws-hub-role-arn, github.event.repository.name) }}
-        run: echo "::error title=Could not log in to the AWS hub::Role '$HUB_ROLE', branch '$GITHUB_REF_NAME'. If the role is empty, set the Actions variable AWS_HUB_ROLE_ARN on the organization. Otherwise the role refused this run. Start it from main, and check that the role's trust policy allows this repository."
+        run: echo "::error title=Could not log in to the AWS hub::$AWS_HUB_ROLE refused this run from branch '$GITHUB_REF_NAME'. Start it from main. If it is on main, check that the role exists and that its trust policy allows this repository."

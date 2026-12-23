@@ -67,6 +67,8 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
   later step. In the cluster container, keys in the environment would override the profile kubectl uses, so `connect_eks` unsets them. It logs in again after the approval, for a full hour.
 - The approval container could get AWS access: the job has `id-token: write`, and step outputs stay in runner files it can read. Accepted for nonprod: the
   image is GlueOps' own, pinned by digest. For production, move the approval to its own job.
+- The hub roles are hardcoded, not an input or a variable: nothing to set per org or repo. The hub account IDs are already public
+  (GlueOps/aws-customer-access, the EKS module's tests).
 - An EKS cluster whose captain domain isn't the repo's is reported (`WRONG CLUSTER?`), not blocked, like everything else.
 - The branch isn't checked here: the hub role's trust policy only accepts `main`, and the failed login's message says so.
 - Release-please follows the GlueOps/skills `release-please` templates. Its App token asks only for contents and

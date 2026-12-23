@@ -34,6 +34,5 @@ jobs:
       component: ${{ inputs.component }}
       cluster-type: ${{ inputs.cluster-type }}
       autoglue-endpoint: ${{ vars.AUTOGLUE_ENDPOINT }}
-      aws-hub-role-arn: ${{ vars.AWS_HUB_ROLE_ARN }}
     secrets:
       autoglue-api-key: ${{ secrets.AUTOGLUE_API_KEY }}
