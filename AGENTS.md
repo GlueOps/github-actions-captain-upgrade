@@ -1,7 +1,7 @@
 # AGENTS.md
 
 A reusable GitHub Actions workflow (`on: workflow_call`) that diffs or upgrades a GlueOps captain's CRDs,
-Argo CD and platform chart with `captain-utils`, connecting with `gluekube-ssh`, both from the slim
+Argo CD and platform chart with `captain-utils`, connecting with `gluekube-ssh` or the AWS CLI, all from the slim
 codespaces image (`<codespace_version>-slim`) of the version the captain pins. multy writes the caller into each captain repo. README.md has the caller and the inputs.
 
 ## Repo map
@@ -63,7 +63,12 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
 - `cluster-type` is `gluekube` or `aws-eks`; `connect` rejects anything else (`workflow_call` has no choice type). The
   example caller asks for it in the run form with no default: a choice always shows an option, so the first one is a
   `choose-one` placeholder that fails the run. Picking the wrong type fails at connect, before any approval or upgrade.
-  `aws-eks` fails with "not supported yet" until its connection (`aws eks update-kubeconfig`, AWS credentials) is built.
+- `aws-eks` logs in with aws-actions/configure-aws-credentials, outputs only: exported keys would reach the approval container, and
+  in the cluster container they would override the profile kubectl uses. It logs in again after the approval, for a full hour.
+- The job has `id-token: write`, so every step could ask for an OIDC token, the approval container too. Accepted for nonprod: the
+  image is GlueOps' own, pinned by digest. For production, move the approval to its own job.
+- An EKS cluster whose captain domain isn't the repo's is reported (`WRONG CLUSTER?`), not blocked, like everything else.
+- The branch isn't checked here: the hub role's trust policy only accepts `main`, and the failed login's message says so.
 - Release-please follows the GlueOps/skills `release-please` templates. Its App token asks only for contents and
   pull-requests write: the `public-release-please` App is installed with exactly those, and asking for more (e.g.
   issues) fails the token step with a 422.

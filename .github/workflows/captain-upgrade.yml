@@ -14,11 +14,15 @@ on:
         type: string
         default: all
       cluster-type:
-        description: gluekube (reached through AutoGlue and the bastion) or aws-eks (not supported yet)
+        description: gluekube (reached through AutoGlue and the bastion) or aws-eks (reached through the AWS hub account)
         type: string
         required: true
       autoglue-endpoint:
         description: "gluekube: the AutoGlue API URL, https://<host>/api/v1"
+        type: string
+        default: ""
+      aws-hub-role-arn:
+        description: "aws-eks: the role in the AWS hub account that this repo logs in to with GitHub OIDC"
         type: string
         default: ""
     secrets:
@@ -45,10 +49,37 @@ env:
       unset AUTOGLUE_API_KEY
       gluekube-ssh kubectl "$CLUSTER" --profile ci --org "${CLUSTER#*.}" --kubeconfig "$KUBECONFIG" --detach
     }
+    connect_eks() { # with the same hub and captain profiles as a local login; the login step made the hub's keys
+      local tf=terraform/kubernetes/main.tf region role external_id
+      captain() { yq -e -p hcl -oy ".module.captain.$1" "$tf"; }
+      if ! { region=$(captain region) && role=$(captain iam_role_to_assume) && external_id=$(captain iam_role_external_id); }; then
+        echo "::error::$tf needs region, iam_role_to_assume and iam_role_external_id (EKS module v0.57.0 or newer) in module \"captain\". Is this a gluekube captain?"
+        return 1
+      fi
+      export KUBECONFIG=/tmp/kubeconfig AWS_CONFIG_FILE="$tmp/aws"
+      (umask 077; cat >"$AWS_CONFIG_FILE") <<EOF
+    [profile hub]
+    aws_access_key_id = $AWS_ACCESS_KEY_ID
+    aws_secret_access_key = $AWS_SECRET_ACCESS_KEY
+    aws_session_token = $AWS_SESSION_TOKEN
+    region = $region
+    [profile captain]
+    source_profile = hub
+    role_arn = $role
+    external_id = $external_id
+    role_session_name = ${CLUSTER::64}
+    region = $region
+    EOF
+      unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN # they would override the captain profile
+      aws eks update-kubeconfig --name captain-cluster --profile captain || {
+        echo "::error::Logged in to the hub, but could not reach captain-cluster in $region as $role. If AWS denied it, check the role and external ID in $tf, and that the role trusts this hub. If there is no such cluster, check the region."
+        return 1
+      }
+    }
     connect() {
       case $CLUSTER_TYPE in
         gluekube) connect_gluekube ;;
-        aws-eks) echo "::error::cluster-type aws-eks is not supported yet"; return 1 ;;
+        aws-eks) connect_eks ;;
         *) echo "::error::Pick a cluster-type: gluekube or aws-eks (got '$CLUSTER_TYPE')"; return 1 ;;
       esac
     }
@@ -56,6 +87,15 @@ env:
     banner() { # blank lines and rules around a title, so sections are easy to tell apart
       local rule; rule=$(printf '=%.0s' {1..100})
       printf '\n\n%s\n  %s\n%s\n\n' "$rule" "$1" "$rule"
+    }
+
+    show_target() { # every EKS cluster is named captain-cluster, so a main.tf copied from another captain connects to that one
+      local domain
+      echo "AWS role: $(aws sts get-caller-identity --profile captain --query Arn --output text)"
+      domain=$(helm get values glueops-platform -n glueops-core -o yaml | yq '.captain_domain // ""') || true
+      echo "Captain domain on the cluster: ${domain:-unknown (no glueops-platform release)}"
+      [ "${domain:-$CLUSTER}" = "$CLUSTER" ] ||
+        echo "::error::WRONG CLUSTER? It belongs to $domain, not $CLUSTER. Check iam_role_to_assume in terraform/kubernetes/main.tf."
     }
 
     show_versions() { # only the glueops.yaml pins: with the whole repo, the table adds EKS rows on every captain
@@ -136,6 +176,7 @@ env:
       connect >&2
       trap - EXIT
       exec 2>&1
+      [ "$CLUSTER_TYPE" != aws-eks ] || show_target
       show_versions
       show_problems
       show_diff || rc=$?
@@ -152,6 +193,7 @@ env:
   RUN: >-
     docker run --rm --init --entrypoint bash -e HOME=/home/vscode
     -e LIB -e COMPONENT -e CLUSTER_TYPE -e CLUSTER -e AUTOGLUE_ENDPOINT -e AUTOGLUE_API_KEY
+    -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN
     -v ${{ github.workspace }}:/repo -w /repo
 
 jobs:
@@ -160,6 +202,7 @@ jobs:
     permissions:
       contents: read
       issues: write # the approval issue
+      id-token: write # the AWS login of aws-eks
     concurrency:
       group: captain-upgrade-${{ inputs.mode }}
     defaults:
@@ -181,9 +224,25 @@ jobs:
             exit 1
           }
 
+      # Outputs only: by default the action exports the keys to every later step, the approval's container included.
+      - name: Log in to the AWS hub
+        id: aws
+        if: inputs.cluster-type == 'aws-eks'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ inputs.aws-hub-role-arn }}
+          role-session-name: captain-upgrade-${{ github.run_id }}
+          aws-region: us-west-2 # only for this login; the cluster's region comes from main.tf
+          output-credentials: true
+          output-env-credentials: false
+          retry-max-attempts: 3
+
       - name: Diff
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+          AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
         run: | # single quotes: LIB expands inside the container
           out="$RUNNER_TEMP/captain-diff.txt" rc=0
           # shellcheck disable=SC2016
@@ -219,11 +278,27 @@ jobs:
             (run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
           timeout-minutes: 15
 
+      # The approval wait uses up the first login's hour: the upgrade gets a full one.
+      - name: Log in to the AWS hub again
+        id: aws-upgrade
+        if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved' && inputs.cluster-type == 'aws-eks'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ inputs.aws-hub-role-arn }}
+          role-session-name: captain-upgrade-${{ github.run_id }}
+          aws-region: us-west-2
+          output-credentials: true
+          output-env-credentials: false
+          retry-max-attempts: 3
+
       - name: Upgrade
         id: upgrade
         if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved'
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
+          AWS_ACCESS_KEY_ID: ${{ steps.aws-upgrade.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws-upgrade.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws-upgrade.outputs.aws-session-token }}
         run: |
           # shellcheck disable=SC2016
           exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'
@@ -231,3 +306,9 @@ jobs:
       - name: Say what to do after a failed or cancelled upgrade
         if: always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')
         run: echo "::error title=The upgrade did not finish::The $COMPONENT upgrade may be half-applied. Fix the cause if it failed, then run the same upgrade again, even if its diff shows no changes. If that fails with 'another operation is in progress', see What to know in the README of GlueOps/github-actions-captain-upgrade."
+
+      - name: Say why the AWS login can fail
+        if: failure() && (steps.aws.outcome == 'failure' || steps.aws-upgrade.outcome == 'failure')
+        env:
+          HUB_ROLE: ${{ inputs.aws-hub-role-arn }}
+        run: echo "::error title=Could not log in to the AWS hub::Role '$HUB_ROLE', branch '$GITHUB_REF_NAME'. If the role is empty, set the Actions variable AWS_HUB_ROLE_ARN on the organization. Otherwise the role refused this run. Start it from main, and check that the role's trust policy allows this repository."

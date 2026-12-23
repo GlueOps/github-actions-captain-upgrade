@@ -24,12 +24,12 @@ EOF
 
 # Stand-ins: log every call; exit codes come from STUB_<sub>_<cmd> (e.g. STUB_crds_check=1), stdout from OUT_...,
 # stderr from ERR_....
-for b in gluekube-ssh captain-utils helm kubectl docker; do
+for b in gluekube-ssh captain-utils helm kubectl docker aws; do
   cat >"$work/bin/$b" <<'EOF'
 #!/usr/bin/env bash
 name=$(basename "$0")
 stdin=""; [ -t 0 ] || stdin=$(cat)
-echo "$name $* | stdin=${stdin:+set} key_env=${AUTOGLUE_API_KEY:+set}" >>"$CALLS"
+echo "$name $* | stdin=${stdin:+set} key_env=${AUTOGLUE_API_KEY:+set}${AWS_SECRET_ACCESS_KEY:+aws}" >>"$CALLS"
 var=STUB_$(printf %s "${1}_${2:-}" | tr -c "A-Za-z0-9_" _)
 err=ERR_${var#STUB_}; [ -z "${!err:-}" ] || echo "${!err}" >&2
 out=OUT_${var#STUB_}; [ -z "${!out:-}" ] || printf '%b\n' "${!out}"
@@ -71,9 +71,48 @@ expect "profile add gets the endpoint and the key on stdin" '^gluekube-ssh profi
 expect "kubectl gets the cluster and its org" '^gluekube-ssh kubectl nonprod.example.com --profile ci --org example.com .*--detach \| stdin= key_env= *$'
 expect "the key is gone after connect" '^captain-utils after connect \| stdin= key_env= *$'
 
-run "aws-eks is not supported yet" 1 CLUSTER_TYPE=aws-eks -- 'connect'
-expect "it says so" '::error::cluster-type aws-eks is not supported yet' "$work/out"
-refute "and connects nothing" 'gluekube-ssh'
+mkdir -p "$work/captain/terraform/kubernetes"
+main_tf="$work/captain/terraform/kubernetes/main.tf"
+cat >"$main_tf" <<'EOF'
+module "captain" {
+  # region = "commented-out"
+  region               = "eu-west-1"
+  iam_role_to_assume   = "arn:aws:iam::111122223333:role/glueops-captain-role"
+  iam_role_external_id = "00000000-0000-0000-0000-000000000000"
+  node_pools = [{ "name" : "a", "spot" : false }]
+}
+EOF
+eks=(CLUSTER_TYPE=aws-eks AWS_ACCESS_KEY_ID=fake-id AWS_SECRET_ACCESS_KEY=fake-secret AWS_SESSION_TOKEN=fake-token)
+# shellcheck disable=SC2016 # expands in the LIB shell
+run "connect to EKS" 0 "${eks[@]}" -- 'connect; cat "$AWS_CONFIG_FILE"; captain-utils after connect'
+expect "through the captain profile" '^aws eks update-kubeconfig --name captain-cluster --profile captain \|'
+expect "the AWS keys are gone after connect" '^captain-utils after connect \| stdin= key_env=(set)?$'
+for l in 'source_profile = hub' 'role_arn = arn:aws:iam::111122223333:role/glueops-captain-role' \
+  'external_id = 00000000-0000-0000-0000-000000000000' 'region = eu-west-1' 'aws_session_token = fake-token'; do
+  expect "the profiles have $l" "^$l\$" "$work/out"
+done
+refute "nothing of gluekube runs" 'gluekube-ssh'
+run "EKS: AWS refuses" 1 "${eks[@]}" STUB_eks_update_kubeconfig=254 -- 'connect'
+expect "it says what to check" '::error::Logged in to the hub, but could not reach captain-cluster in eu-west-1' "$work/out"
+run "EKS report: the right cluster" 0 "${eks[@]}" OUT_get_values='captain_domain: nonprod.example.com' OUT_sts_get_caller_identity=the-role -- 'report 2>/dev/null'
+expect "it shows the role" '^AWS role: the-role$' "$work/out"
+expect "it shows the cluster's domain" '^Captain domain on the cluster: nonprod.example.com$' "$work/out"
+refute "and no error" 'WRONG CLUSTER' "$work/out"
+run "EKS report: another captain's cluster" 0 "${eks[@]}" OUT_get_values='captain_domain: other.example.com' -- 'report 2>/dev/null'
+expect "it says so" '::error::WRONG CLUSTER.*other.example.com, not nonprod.example.com' "$work/out"
+run "EKS report: no platform yet" 0 "${eks[@]}" STUB_get_values=1 -- 'report 2>/dev/null'
+expect "the domain is unknown" 'on the cluster: unknown' "$work/out"
+refute "which is not an error" 'WRONG CLUSTER' "$work/out"
+sed -i '/iam_role_external_id/d' "$main_tf"
+run "EKS: main.tf without the external ID" 1 "${eks[@]}" -- 'connect'
+expect "it names what is needed" '::error::terraform/kubernetes/main.tf needs .*iam_role_external_id' "$work/out"
+refute "and calls nothing" '^aws '
+rm "$main_tf"
+run "EKS: no main.tf" 1 "${eks[@]}" -- 'connect'
+expect "it asks about gluekube" 'Is this a gluekube captain' "$work/out"
+run "a gluekube report has no AWS part" 0 -- 'report 2>/dev/null'
+refute "no aws call" '^aws '
+
 run "an unknown cluster type fails" 1 CLUSTER_TYPE=kubeadm -- 'connect'
 expect "it lists the options" "Pick a cluster-type: gluekube or aws-eks \\(got 'kubeadm'\\)" "$work/out"
 run "the example's placeholder fails" 1 CLUSTER_TYPE=choose-one -- 'connect'
@@ -177,6 +216,11 @@ check "the key reaches only the Diff and Upgrade steps" \
   "([$steps | select(tostring | test(\"secrets\\\\.autoglue-api-key\")) | .name] | join(\",\")) == \"Diff,Upgrade\""
 check "the key appears nowhere outside those steps" \
   "(del(.jobs.captain-upgrade.steps) | tostring | test(\"secrets\\\\.autoglue-api-key\") | not)"
+check "the AWS logins export nothing to other steps" \
+  "[$steps | select(.uses // \"\" | test(\"configure-aws-credentials\")) | .with | (.[\"output-env-credentials\"] == false and .[\"output-credentials\"] == true)] | (length == 2 and all)"
+check "the AWS keys reach only the Diff and Upgrade steps" \
+  "([$steps | select(tostring | test(\"outputs\\\\.aws-secret\")) | .name] | join(\",\")) == \"Diff,Upgrade\""
+check "the second AWS login needs an approval" "$steps | select(.id == \"aws-upgrade\") | .if | contains(\"steps.approve.outputs.approval-status == 'approved'\")"
 check "steps run with pipefail (shell: bash)" ".jobs.captain-upgrade.defaults.run.shell == \"bash\" and ([$steps | select(has(\"shell\"))] | length == 0)"
 check "a failed or cancelled upgrade says what to do" "$steps | select(.name == \"Say what to do*\") | .if == \"always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')\""
 check "the Diff step runs the report" "$steps | select(.name == \"Diff\") | .run | contains(\"; report'\")"
