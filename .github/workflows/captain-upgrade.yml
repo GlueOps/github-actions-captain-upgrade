@@ -31,7 +31,7 @@ env:
   CLUSTER_TYPE: ${{ inputs.cluster-type }}
   CLUSTER: ${{ github.event.repository.name }}
   AUTOGLUE_ENDPOINT: ${{ inputs.autoglue-endpoint }}
-  # Runs inside the codespaces container, from the captain repo root: eval "$LIB"; connect; show_diff|upgrade
+  # Runs inside the slim codespaces container, from the captain repo root: eval "$LIB"; connect; show_diff|upgrade
   # tests/lib.sh runs it with stand-in binaries.
   LIB: |
     set -euo pipefail
@@ -105,8 +105,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Pick the codespaces image the captain pins
-        run: echo "IMAGE=ghcr.repo.gpkg.io/glueops/codespaces:$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)" >> "$GITHUB_ENV"
+      - name: Pick the slim codespaces image of the version the captain pins
+        run: echo "IMAGE=ghcr.repo.gpkg.io/glueops/codespaces:$(yq '.versions[] | select(.name == "codespace_version") | .version' VERSIONS/glueops.yaml)-slim" >> "$GITHUB_ENV"
+
+      # Its own step, so a missing image doesn't look like a failed diff
+      - name: Pull the image
+        run: |
+          docker pull -q "$IMAGE" || {
+            echo "::error::Could not pull $IMAGE. If it was not found: codespace_version in VERSIONS/glueops.yaml must be v0.173.0 or newer, and that release's slim image must have been published."
+            exit 1
+          }
 
       - name: Diff
         env:

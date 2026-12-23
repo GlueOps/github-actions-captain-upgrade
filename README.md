@@ -4,8 +4,9 @@ A reusable GitHub Actions workflow that diffs or upgrades a GlueOps captain's pl
 platform Helm chart to the versions pinned in the captain repo's `VERSIONS/glueops.yaml`. Every upgrade
 waits for an approval in an issue.
 
-It runs `captain-utils` and `gluekube-ssh` from the codespaces image the captain pins (`codespace_version`), pulled through the
-`ghcr.repo.gpkg.io` proxy of ghcr.io, so CI uses the same tools as a codespace.
+It runs `captain-utils` and `gluekube-ssh` from the slim codespaces image (`<codespace_version>-slim`) of the version the captain
+pins, pulled through the `ghcr.repo.gpkg.io` proxy of ghcr.io, so CI uses the same tools as a codespace.
+The captain's `codespace_version` must be v0.173.0 or newer: older releases have no slim image.
 
 ## Use
 
@@ -65,11 +66,11 @@ that name without the first label (`example.com`).
 
 - `tests/lib.sh` runs the workflow's `LIB` block (read from the workflow file) against stand-in `gluekube-ssh` and
   `captain-utils`. It needs bash 4+ and mikefarah yq v4: `tests/lib.sh`, or in Docker:
-  `docker run --rm -v "$PWD":/w -w /w --entrypoint bash ghcr.repo.gpkg.io/glueops/codespaces:<version> tests/lib.sh`.
+  `docker run --rm -v "$PWD":/w -w /w --entrypoint bash ghcr.repo.gpkg.io/glueops/codespaces:<version>-slim tests/lib.sh`.
 - `tests/lib.sh` also checks the workflow's guard rails on the file itself: the approval step, its pin and timeout,
   the Upgrade condition, and that the key reaches only the Diff and Upgrade steps.
 - `tests/e2e.sh` runs the workflow's own step commands, as the runner does, with the real `captain-utils` from a
-  codespaces image against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade
+  slim codespaces image against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade
   (Helm must record `failed`, exit 130) and the re-run that repairs it, and a release left `pending-upgrade` by a hard
   kill: shown in the diff's `state`, blocking upgrades, cleared by the documented fix. Only the connection differs (kind instead of
   `gluekube-ssh`), and the platform chart is diffed but not upgraded (it fails early on an empty cluster). It needs

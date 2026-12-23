@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the workflow's own Diff and Upgrade step commands, with the real captain-utils from the codespaces image,
+# Runs the workflow's own Diff and Upgrade step commands, with the real captain-utils from the slim codespaces image,
 # against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade (Helm must record
 # failed, not pending-upgrade) and the re-run that repairs it, and a release left stuck in pending-upgrade by a hard kill
 # (shown in the diff's state, blocks upgrades) and its documented fix. Only the connection differs: kind instead of
@@ -27,7 +27,7 @@ fail() { echo "FAIL $*"; exit 1; }
 k() { docker exec "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
 release_status() { k get secret -n glueops-core -l "owner=helm,name=argocd,version=$1" -o jsonpath='{.items[0].metadata.labels.status}'; }
 
-log "e2e: workflow steps against kind with ghcr.repo.gpkg.io/glueops/codespaces:$CODESPACES_TAG"
+log "e2e: workflow steps against kind with ghcr.repo.gpkg.io/glueops/codespaces:$CODESPACES_TAG-slim"
 kind create cluster --name "$name" --wait 120s >/dev/null
 kind get kubeconfig --internal --name "$name" >"$work/kubeconfig"
 
@@ -70,9 +70,9 @@ step() {
 mkdir -p "$work/runner_temp"
 export RUN LIB CLUSTER_TYPE=gluekube CLUSTER=nonprod.example.com RUNNER_TEMP="$work/runner_temp"
 
-(cd "$work/captain" && GITHUB_ENV="$work/github_env" bash --noprofile --norc -eo pipefail "$(step "Pick the codespaces image the captain pins")")
+(cd "$work/captain" && GITHUB_ENV="$work/github_env" bash --noprofile --norc -eo pipefail "$(step "Pick the slim codespaces image of the version the captain pins")")
 IMAGE=$(sed -n 's/^IMAGE=//p' "$work/github_env")
-[ "$IMAGE" = "ghcr.repo.gpkg.io/glueops/codespaces:$CODESPACES_TAG" ] || fail "image step picked '$IMAGE'"
+[ "$IMAGE" = "ghcr.repo.gpkg.io/glueops/codespaces:$CODESPACES_TAG-slim" ] || fail "image step picked '$IMAGE'"
 export IMAGE
 log "ok   image step picked $IMAGE"
 
