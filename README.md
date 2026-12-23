@@ -69,6 +69,10 @@ On EKS, Calico is the cluster's network. Upgrade it first, and let it finish bef
 - **Helm only updates the Tigera operator.** The operator then updates Calico's CRDs and restarts `calico-node` on every node, one at a
   time by default. The diff can't show that.
 - **It is finished** when a new diff shows the pinned version under "Calico version the nodes run" and all Calico components healthy.
+  Check both: right after the upgrade, the components still look healthy because the rollout hasn't reached the nodes yet. It takes
+  about a minute per node.
+- **`calico` can show `DEGRADED` during the rollout** ("failed to wait for calico-node daemonset to be ready"): the operator stopped
+  waiting and tries again. It is only a problem if it stays after the last node, or if nodes stop updating.
 - **A cancel doesn't stop a rollout** once the operator has the new version.
 - **To go back,** pin the previous versions (`calico_helm_chart_version`, and the operator and calicoctl versions in `calico.yaml`)
   and upgrade again. That is fine within a minor version; for another minor, read Calico's upgrade notes before you upgrade, because
