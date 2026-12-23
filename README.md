@@ -4,7 +4,7 @@ A reusable GitHub Actions workflow that diffs or upgrades a GlueOps captain's pl
 platform Helm chart to the versions pinned in the captain repo's `VERSIONS/glueops.yaml`. Every upgrade
 waits for an approval in an issue.
 
-It runs `captain-utils` and `gluekube-ssh` from the slim codespaces image (`<codespace_version>-slim`) of the version the captain
+It runs `captain-utils`, `gluekube-ssh` and the AWS CLI from the slim codespaces image (`<codespace_version>-slim`) of the version the captain
 pins, pulled through the `ghcr.repo.gpkg.io` proxy of ghcr.io, so CI uses the same tools as a codespace.
 The captain's `codespace_version` must be v0.173.0 or newer: older releases have no slim image.
 
@@ -59,10 +59,8 @@ own role, with its external ID. It needs:
 connects to that captain's cluster. The report starts with the AWS role and the cluster's own captain domain, and says
 `WRONG CLUSTER?` if that isn't the repo's.
 
-If a run can't connect, the failed step's log has AWS's error and what to check. When "Log in to the AWS hub" fails, it is about the
-hub role: the variable, the branch or the trust policy. When the Diff step fails to connect, it is about `main.tf` or the cluster's
-account: try `aws sts get-caller-identity --profile captain` locally. After fixing `main.tf`, start a new run: **Re-run** uses the
-old commit.
+If a run can't connect, its error annotation says what to check. After fixing `main.tf`, start a new run: **Re-run** uses the old
+commit.
 
 ## What to know
 
@@ -85,7 +83,7 @@ old commit.
 - **Org settings:** captain repos need Issues enabled, and an org that allows only selected actions must allow
   this workflow, `actions/checkout`, `actions/upload-artifact` and `aws-actions/configure-aws-credentials`; the approval runs the
   `ghcr.repo.gpkg.io/glueops/manual-approval` image.
-- **Cancelling is safe** while `captain-utils` runs: the signal reaches it, and it records the failure before
+- **Cancelling is safe.** While connecting, nothing has started. While `captain-utils` runs, the signal reaches it, and it records the failure before
   it exits. Don't replace the `exec` calls in the workflow: without them the signal stops at a shell and Helm
   stays locked in `pending-upgrade`.
 

@@ -63,9 +63,9 @@ All in Docker or CI; see README "Development". Run actionlint, zizmor, shellchec
 - `cluster-type` is `gluekube` or `aws-eks`; `connect` rejects anything else (`workflow_call` has no choice type). The
   example caller asks for it in the run form with no default: a choice always shows an option, so the first one is a
   `choose-one` placeholder that fails the run. Picking the wrong type fails at connect, before any approval or upgrade.
-- `aws-eks` logs in with aws-actions/configure-aws-credentials, outputs only: exported keys would reach the approval container, and
-  in the cluster container they would override the profile kubectl uses. It logs in again after the approval, for a full hour.
-- The job has `id-token: write`, so every step could ask for an OIDC token, the approval container too. Accepted for nonprod: the
+- `aws-eks` logs in with aws-actions/configure-aws-credentials, outputs only: exported keys would reach every
+  later step. In the cluster container, keys in the environment would override the profile kubectl uses, so `connect_eks` unsets them. It logs in again after the approval, for a full hour.
+- The approval container could get AWS access: the job has `id-token: write`, and step outputs stay in runner files it can read. Accepted for nonprod: the
   image is GlueOps' own, pinned by digest. For production, move the approval to its own job.
 - An EKS cluster whose captain domain isn't the repo's is reported (`WRONG CLUSTER?`), not blocked, like everything else.
 - The branch isn't checked here: the hub role's trust policy only accepts `main`, and the failed login's message says so.

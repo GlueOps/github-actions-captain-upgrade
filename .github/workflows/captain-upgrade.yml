@@ -57,7 +57,7 @@ env:
         return 1
       fi
       export KUBECONFIG=/tmp/kubeconfig AWS_CONFIG_FILE="$tmp/aws"
-      (umask 077; cat >"$AWS_CONFIG_FILE") <<EOF
+      cat >"$AWS_CONFIG_FILE" <<EOF
     [profile hub]
     aws_access_key_id = $AWS_ACCESS_KEY_ID
     aws_secret_access_key = $AWS_SECRET_ACCESS_KEY
@@ -93,7 +93,7 @@ env:
       local domain
       echo "AWS role: $(aws sts get-caller-identity --profile captain --query Arn --output text)"
       domain=$(helm get values glueops-platform -n glueops-core -o yaml | yq '.captain_domain // ""') || true
-      echo "Captain domain on the cluster: ${domain:-unknown (no glueops-platform release)}"
+      echo "Captain domain on the cluster: ${domain:-unknown (not read from the glueops-platform release)}"
       [ "${domain:-$CLUSTER}" = "$CLUSTER" ] ||
         echo "::error::WRONG CLUSTER? It belongs to $domain, not $CLUSTER. Check iam_role_to_assume in terraform/kubernetes/main.tf."
     }
@@ -224,7 +224,7 @@ jobs:
             exit 1
           }
 
-      # Outputs only: by default the action exports the keys to every later step, the approval's container included.
+      # Outputs only: by default the action exports the keys to every later step.
       - name: Log in to the AWS hub
         id: aws
         if: inputs.cluster-type == 'aws-eks'
@@ -300,8 +300,9 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ steps.aws-upgrade.outputs.aws-secret-access-key }}
           AWS_SESSION_TOKEN: ${{ steps.aws-upgrade.outputs.aws-session-token }}
         run: |
+          # The trap: without it, a cancel while connecting is lost and the upgrade still starts. exec clears it.
           # shellcheck disable=SC2016
-          exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'
+          exec $RUN "$IMAGE" -c 'eval "$LIB"; trap "exit 130" INT; connect; upgrade'
 
       - name: Say what to do after a failed or cancelled upgrade
         if: always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')

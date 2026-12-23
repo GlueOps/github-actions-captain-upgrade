@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the workflow's LIB (taken from the workflow file itself) against stand-in gluekube-ssh and captain-utils.
+# Runs the workflow's LIB (taken from the workflow file itself) against stand-ins for the tools it calls.
 # Needs bash 4+ and mikefarah yq v4. Usage: tests/lib.sh
 set -euo pipefail
 
@@ -218,9 +218,11 @@ check "the key appears nowhere outside those steps" \
   "(del(.jobs.captain-upgrade.steps) | tostring | test(\"secrets\\\\.autoglue-api-key\") | not)"
 check "the AWS logins export nothing to other steps" \
   "[$steps | select(.uses // \"\" | test(\"configure-aws-credentials\")) | .with | (.[\"output-env-credentials\"] == false and .[\"output-credentials\"] == true)] | (length == 2 and all)"
-check "the AWS keys reach only the Diff and Upgrade steps" \
-  "([$steps | select(tostring | test(\"outputs\\\\.aws-secret\")) | .name] | join(\",\")) == \"Diff,Upgrade\""
-check "the second AWS login needs an approval" "$steps | select(.id == \"aws-upgrade\") | .if | contains(\"steps.approve.outputs.approval-status == 'approved'\")"
+check "each step gets only the AWS keys of its own login" \
+  "([$steps | select(tostring | test(\"steps\\\\.aws\\\\.outputs\")) | .name] | join(\",\")) == \"Diff\" and ([$steps | select(tostring | test(\"steps\\\\.aws-upgrade\\\\.outputs\")) | .name] | join(\",\")) == \"Upgrade\""
+check "only aws-eks logs in to AWS" "$steps | select(.id == \"aws\") | .if == \"inputs.cluster-type == 'aws-eks'\""
+check "the second AWS login needs an approval and aws-eks" "$steps | select(.id == \"aws-upgrade\") | .if == \"inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved' && inputs.cluster-type == 'aws-eks'\""
+check "a cancel while connecting stops the upgrade" "$steps | select(.name == \"Upgrade\") | .run | contains(\"trap \\\"exit 130\\\" INT; connect; upgrade'\")"
 check "steps run with pipefail (shell: bash)" ".jobs.captain-upgrade.defaults.run.shell == \"bash\" and ([$steps | select(has(\"shell\"))] | length == 0)"
 check "a failed or cancelled upgrade says what to do" "$steps | select(.name == \"Say what to do*\") | .if == \"always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')\""
 check "the Diff step runs the report" "$steps | select(.name == \"Diff\") | .run | contains(\"; report'\")"
