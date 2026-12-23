@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.5.0...v2.0.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* callers must grant `id-token: write`, GlueKube ones too, or no run starts. Update the pin and the permission together (see `examples/captain-upgrade.yml`). Callers on older versions keep working.
+
+### Features
+
+* support EKS captains (cluster-type aws-eks), and upgrade Calico on them ([#24](https://github.com/GlueOps/github-actions-captain-upgrade/issues/24)) ([8b59c50](https://github.com/GlueOps/github-actions-captain-upgrade/commit/8b59c505e6e9d43806e0fd950405bd341441752c))
+
 ## [1.5.0](https://github.com/GlueOps/github-actions-captain-upgrade/compare/v1.4.0...v1.5.0) (2026-12-23)
 
 
