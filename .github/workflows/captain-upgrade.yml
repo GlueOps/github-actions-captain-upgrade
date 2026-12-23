@@ -31,11 +31,12 @@ env:
   CLUSTER_TYPE: ${{ inputs.cluster-type }}
   CLUSTER: ${{ github.event.repository.name }}
   AUTOGLUE_ENDPOINT: ${{ inputs.autoglue-endpoint }}
-  # Runs inside the slim codespaces container, from the captain repo root: eval "$LIB"; connect; show_diff|upgrade
+  # Runs inside the slim codespaces container, from the captain repo root: eval "$LIB"; report, or connect; upgrade
   # tests/lib.sh runs it with stand-in binaries.
   LIB: |
     set -euo pipefail
     declare -A PIN=([crds]=platform_crds_version [argocd]=argocd_helm_chart_version [platform]=glueops_platform_helm_chart_version)
+    tmp=$(mktemp -d)
     pin() { yq ".versions[] | select(.name == \"${PIN[$1]}\") | .version" VERSIONS/glueops.yaml; }
 
     connect_gluekube() {
@@ -52,30 +53,91 @@ env:
       esac
     }
 
-    show_state() { # what the diff can't show: release status, app sync and health, core pods; never fails the run
-      echo "::group::state"
-      helm list -A --all || echo "::warning::helm list failed" # --all: pending-* releases too
-      kubectl get applications.argoproj.io -A || echo "::warning::could not list the Argo CD applications"
-      kubectl get pods -n glueops-core || echo "::warning::could not list the glueops-core pods"
-      echo "::endgroup::"
+    banner() { # blank lines and rules around a title, so sections are easy to tell apart
+      local rule; rule=$(printf '=%.0s' {1..100})
+      printf '\n\n%s\n  %s\n%s\n\n' "$rule" "$1" "$rule"
+    }
+
+    show_versions() { # only the glueops.yaml pins: with the whole repo, the table adds EKS rows on every captain
+      banner "VERSIONS: installed and pinned"
+      mkdir -p "$tmp/pins/VERSIONS"
+      cp VERSIONS/glueops.yaml "$tmp/pins/VERSIONS/"
+      captain-utils versions diff --captain-dir "$tmp/pins" >"$tmp/versions" 2>&1 || echo "::warning::could not compare the versions"
+      grep -v 'rows left out$' "$tmp/versions" || true
+    }
+
+    # What the diff can't show: release status, app sync and health, pods. Never fails the run.
+    show_unhealthy() { # <name> <awk program that prints the rows with a problem> <command that lists them all>
+      local name=$1 filter=$2 list="$tmp/$1" bad
+      shift 2
+      "$@" >"$list" 2>&1 || { cat "$list"; echo "::warning::could not list the $name"; echo; return 0; }
+      bad=$(awk "$filter" "$list")
+      if [ -n "$bad" ]; then printf 'UNHEALTHY %s:\n%s\n%s\n\n' "$name" "$(head -n 1 "$list")" "$bad"
+      else printf 'All %s %s are healthy\n\n' "$(($(wc -l <"$list") - 1))" "$name"; fi
+    }
+    show_problems() {
+      banner "PROBLEMS: before any upgrade"
+      show_unhealthy releases 'NR > 1 && !/\tdeployed/' helm list -A --all # --all: pending-* releases too
+      show_unhealthy applications 'NR > 1 && !/ Synced +Healthy *$/' kubectl get applications.argoproj.io -A
+      # shellcheck disable=SC2016 # awk's fields, not the shell's
+      show_unhealthy pods 'NR > 1 && $4 != "Completed" { split($3, ready, "/"); if (ready[1] != ready[2] || $4 != "Running") print }' \
+        kubectl get pods -A
+    }
+    show_lists() {
+      local name
+      for name in applications pods releases; do
+        echo "::group::All $name"
+        banner "ALL $name"
+        cat "$tmp/$name"
+        echo "::endgroup::"
+      done
+    }
+
+    print_diff() { # <file>: the list of objects that change, then the diff with a rule above each object
+      awk '
+        { object = /^[^ +-].* \(.*\) (has (been added|been removed|changed)|changed ownership)/ || /^diff -u -N / }
+        NR == FNR { if (object) names[++n] = $0; next }
+        FNR == 1 && n { print "\nOBJECTS THAT CHANGE: " n; for (i = 1; i <= n; i++) { sub(/^diff -u -N .* MERGED.*CustomResourceDefinition\.\./, "CustomResourceDefinition ", names[i]); print "  " names[i] } }
+        object { print "\n\n----------------------------------------------------------------------------------------------------" }
+        { print }' "$1" "$1"
+    }
+
+    show_crd_changes() { # crds check only counts them. Without --yes and a terminal, apply prints them and stops there.
+      captain-utils crds apply --version "$(pin crds)" </dev/null >"$tmp/crds" 2>"$tmp/crds-err" || true
+      sed -n '/^diff -u -N /,$p' "$tmp/crds" >"$tmp/diff"
+      if [ -s "$tmp/diff" ]; then print_diff "$tmp/diff"; else cat "$tmp/crds-err"; echo "::warning::no line-by-line CRD changes to show"; fi
     }
 
     show_diff() { # every component, even after one fails; fails at the end if any did
       local c rc failed="" comps=$COMPONENT
       [ "$comps" != all ] || comps="crds argocd platform"
       for c in $comps; do
-        echo "::group::$c"
+        banner "DIFF: $c, to $(pin "$c")"
         rc=0
         if [ "$c" = crds ]; then
           captain-utils crds check --version "$(pin crds)" || rc=$?
-          [ "$rc" != 1 ] || rc=0 # 1 = drift, which is a result, not a failure
+          [ "$rc" != 1 ] || { rc=0; show_crd_changes; } # 1 = drift, which is a result, not a failure
         else
-          captain-utils "$c" diff --version "$(pin "$c")" || rc=$?
+          captain-utils "$c" diff --version "$(pin "$c")" >"$tmp/diff" || rc=$?
+          print_diff "$tmp/diff"
         fi
-        echo "::endgroup::"
         [ "$rc" = 0 ] || { echo "::error::The $c diff failed (exit $rc)"; failed="$failed $c"; }
       done
       [ -z "$failed" ] || { echo "Failed:$failed"; return 1; }
+    }
+
+    report() { # stdout is the artifact; connection messages go to stderr, which only the run log has
+      local rc=0
+      echo "$CLUSTER: diff of $COMPONENT, $(date -u '+%F %T UTC')"
+      trap 'echo "Could not connect to the cluster: see the run log."' EXIT
+      connect >&2
+      trap - EXIT
+      exec 2>&1
+      show_versions
+      show_problems
+      show_diff || rc=$?
+      show_lists
+      return "$rc"
     }
 
     # Both execs (here and in the Upgrade step) matter: a cancel must reach captain-utils itself, or Helm stays
@@ -120,8 +182,12 @@ jobs:
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
         run: | # single quotes: LIB expands inside the container
+          out="$RUNNER_TEMP/captain-diff.txt" rc=0
           # shellcheck disable=SC2016
-          $RUN "$IMAGE" -c 'eval "$LIB"; connect; show_state; show_diff' 2>&1 | tee "$RUNNER_TEMP/captain-diff.txt"
+          $RUN "$IMAGE" -c 'eval "$LIB"; report' | tee "$out" || rc=$?
+          # Only the run log needs group markers. The byte order mark makes browsers read the file as UTF-8.
+          sed -i -E '/^::(end)?group::/d; s/^::(error|warning)::/\U\1\E: /; 1s/^/\xEF\xBB\xBF/' "$out"
+          exit "$rc"
 
       # An artifact, not the issue: the diff can hold credentials, and issues are emailed.
       - name: Upload the diff
@@ -151,9 +217,14 @@ jobs:
           timeout-minutes: 15
 
       - name: Upgrade
+        id: upgrade
         if: inputs.mode == 'upgrade' && steps.approve.outputs.approval-status == 'approved'
         env:
           AUTOGLUE_API_KEY: ${{ secrets.autoglue-api-key }}
         run: |
           # shellcheck disable=SC2016
           exec $RUN "$IMAGE" -c 'eval "$LIB"; connect; upgrade'
+
+      - name: Say what to do after a failed or cancelled upgrade
+        if: always() && (steps.upgrade.outcome == 'failure' || steps.upgrade.outcome == 'cancelled')
+        run: echo "::error title=The upgrade did not finish::The $COMPONENT upgrade may be half-applied. Fix the cause if it failed, then run the same upgrade again, even if its diff shows no changes. If that fails with 'another operation is in progress', see What to know in the README of GlueOps/github-actions-captain-upgrade."

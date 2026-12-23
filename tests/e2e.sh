@@ -2,7 +2,7 @@
 # Runs the workflow's own Diff and Upgrade step commands, with the real captain-utils from the slim codespaces image,
 # against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade (Helm must record
 # failed, not pending-upgrade) and the re-run that repairs it, and a release left stuck in pending-upgrade by a hard kill
-# (shown in the diff's state, blocks upgrades) and its documented fix. Only the connection differs: kind instead of
+# (shown under the diff's PROBLEMS, blocks upgrades) and its documented fix. Only the connection differs: kind instead of
 # gluekube-ssh.
 # Needs docker, kind and yq v4 on PATH. Usage: CODESPACES_TAG=vX.Y.Z tests/e2e.sh
 set -euo pipefail
@@ -87,13 +87,14 @@ expect_out() { grep -qE -- "$1" "$work/out" || { cat "$work/out"; fail "output h
 
 log "diff all on an empty cluster: CRD drift is a result, Argo CD diffs as an install, platform fails (its AppProject CRD is not there yet)"
 run_step Diff all 1
-expect_out '::group::state'
-expect_out 'could not list the Argo CD applications' # no Application CRD yet; a warning, not a failure
-expect_out '::group::crds'
-expect_out '::group::argocd'
+expect_out 'could not list the applications' # no Application CRD yet; a warning, not a failure
+expect_out '^\+    name: applications.argoproj.io$' # what the CRD upgrade would change, line by line
 expect_out '^Failed: platform$'
-# The Diff step also saves its output for the artifact: the same diff, and the step's exit code is kept.
-cmp -s "$work/out" "$RUNNER_TEMP/captain-diff.txt" || fail "captain-diff.txt differs from the step's output"
+[ -z "$(k get crd -o name)" ] || fail "the diff created CRDs"
+log "ok   the diff shows the CRD changes and applies none"
+# The Diff step also saves its report for the artifact, without the run log's group markers.
+grep -q '^  ALL releases$' "$RUNNER_TEMP/captain-diff.txt" || fail "captain-diff.txt is not complete"
+! grep -q '^::' "$RUNNER_TEMP/captain-diff.txt" || fail "captain-diff.txt has workflow commands in it"
 grep -q 'e2e-300, ConfigMap (v1) has been added' "$RUNNER_TEMP/captain-diff.txt" || fail "captain-diff.txt has no Argo CD diff"
 log "ok   captain-diff.txt holds the whole diff"
 
@@ -107,7 +108,9 @@ run_step Upgrade argocd 0
 [ "$(release_status 1)" = deployed ] || fail "revision 1 is $(release_status 1)"
 run_step Diff argocd 0
 expect_out '^argocd[[:space:]]+glueops-core[[:space:]]+1[[:space:]].*deployed'
-expect_out '^NAME[[:space:]]+READY[[:space:]]+STATUS' # the glueops-core pods
+expect_out '^NAMESPACE[[:space:]]+NAME[[:space:]]+READY[[:space:]]+STATUS'
+expect_out '^All 1 releases are healthy$'
+expect_out 'argocd_version .* 10.2.2 .* 10.2.2 .*✅'
 ! grep -q 'could not list' "$work/out" || { cat "$work/out"; fail "state warned once the CRDs were in"; }
 log "ok   state shows the argocd release deployed, and lists apps and pods"
 
@@ -154,8 +157,9 @@ pid=""
 [ "$(release_status 4)" = pending-upgrade ] || fail "after the kill revision 4 is $(release_status 4), want pending-upgrade"
 log "ok   killed: revision 4 is stuck in pending-upgrade"
 
-log "the diff's state shows the stuck release, and the diff itself still runs"
+log "the diff's PROBLEMS show the stuck release, and the diff itself still runs"
 run_step Diff argocd 0
+expect_out '^UNHEALTHY releases:$'
 expect_out '^argocd[[:space:]]+glueops-core[[:space:]]+4[[:space:]].*pending-upgrade'
 
 log "an upgrade fails on the lock until it is cleared"

@@ -16,13 +16,19 @@ multy (`terraform-module-cloud-multy-prerequisites`) writes the caller into each
 
 Then open **Actions** -> **Captain upgrade** -> **Run workflow**.
 
-- `diff` (the default) shows, in the run log, what an upgrade of each chosen component would change. It
-  changes nothing. Every diff (in both modes) starts with a `state` group: `helm list -A --all` (stuck `pending-*` releases too), the Argo CD
-  applications (`kubectl get applications.argoproj.io -A`) and the `glueops-core` pods. If one of those can't be
-  read, the run warns and goes on.
+- `diff` (the default) shows what an upgrade of each chosen component would change. It changes nothing.
 - `upgrade` shows the diff of one component, opens an issue, and waits up to 15 minutes for whoever started the
   run to comment `approve` or `deny`. After `approve` it upgrades that component. A timeout or a cancel closes
   the issue and upgrades nothing.
+
+Every run, in both modes, writes the same report to the run log and to its `captain-diff.txt` artifact:
+
+1. **Versions**: installed and pinned.
+2. **Problems**: releases that aren't `deployed` (stuck `pending-*` ones too), Argo CD applications that aren't
+   `Synced` and `Healthy`, and pods in any namespace that aren't ready. They were there before any upgrade. If one of
+   these can't be read, the run warns and goes on.
+3. **Diffs**: for each component, the objects that change, then the full diff.
+4. **Lists**: all applications, pods and releases.
 
 ## Inputs
 
@@ -39,7 +45,7 @@ that name without the first label (`example.com`).
 
 ## What to know
 
-- **Full diffs are in the run log** and in the run's `captain-diff.txt` artifact, uploaded on every run. They can
+- **Full diffs are in the run log** and in the `captain-diff.txt` artifact. They can
   contain credentials from the Helm values, so keep captain repos private and their log and artifact retention
   short. The approval issue only links to the artifact and the run.
 - **Nothing is checked first.** CRD drift, a missing release (Helm installs it), the branch the run started
@@ -49,7 +55,7 @@ that name without the first label (`example.com`).
   the cause and run the upgrade again. The diff then compares with that failed release, so it can show no
   changes even though part of it never reached the cluster: run the upgrade anyway. See "When a step fails or
   is interrupted" in the captain-utils README for partial CRD applies and for a release stuck in `pending-upgrade`
-  (after a lost runner, not a cancel). A stuck release shows in the diff's `state` group, and every upgrade fails on
+  (after a lost runner, not a cancel). A stuck release shows under the report's problems, and every upgrade fails on
   it until its pending record is deleted.
 - **Big releases are slow.** Helm writes each object through the bastion tunnel; a few hundred objects take
   minutes to diff and to apply.
@@ -72,7 +78,7 @@ that name without the first label (`example.com`).
 - `tests/e2e.sh` runs the workflow's own step commands, as the runner does, with the real `captain-utils` from a
   slim codespaces image against a throwaway kind cluster: diffs, a CRD apply, an Argo CD install, a cancel mid-upgrade
   (Helm must record `failed`, exit 130) and the re-run that repairs it, and a release left `pending-upgrade` by a hard
-  kill: shown in the diff's `state`, blocking upgrades, cleared by the documented fix. Only the connection differs (kind instead of
+  kill: shown in the report, blocking upgrades, cleared by the documented fix. Only the connection differs (kind instead of
   `gluekube-ssh`), and the platform chart is diffed but not upgraded (it fails early on an empty cluster). It needs
   docker, kind and yq: `CODESPACES_TAG=<version> tests/e2e.sh`. CI uses the latest codespaces release.
 - Lint: run the actionlint, zizmor and shellcheck steps of `.github/workflows/ci.yml`, with the images it pins
